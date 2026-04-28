@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: socialvault
+  labels: { app.kubernetes.io/component: api }
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: socialvault
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: socialvault
+        app.kubernetes.io/component: api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: ghcr.io/example/socialvault:latest
+          command: ["uvicorn"]
+          args:
+            - "socialvault.api.server:app"
+            - "--host=0.0.0.0"
+            - "--port=8000"
+            - "--workers=2"
+          ports: [{ name: http, containerPort: 8000 }]
+          envFrom:
+            - configMapRef: { name: socialvault-config }
+            - secretRef: { name: socialvault-secrets }
+          resources:
+            requests: { cpu: "200m", memory: "256Mi" }
+            limits:   { cpu: "1000m", memory: "1Gi" }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8000 }
+            initialDelaySeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8000 }
+            initialDelaySeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: socialvault
+spec:
+  selector:
+    app.kubernetes.io/name: socialvault
+    app.kubernetes.io/component: api
+  ports: [{ name: http, port: 80, targetPort: 8000 }]

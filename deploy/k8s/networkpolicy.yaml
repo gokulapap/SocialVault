@@ -1,0 +1,32 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workers-default-deny
+  namespace: socialvault
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: socialvault
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector: {}
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+    # Redis
+    - to:
+        - podSelector:
+            matchLabels:
+              app: socialvault-redis
+      ports: [{ protocol: TCP, port: 6379 }]
+    # Egress to provider APIs and S3 — locked down further by your egress
+    # gateway / Istio in production.
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0 }
+      ports: [{ protocol: TCP, port: 443 }]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
+      ports: [{ protocol: TCP, port: 8000 }]

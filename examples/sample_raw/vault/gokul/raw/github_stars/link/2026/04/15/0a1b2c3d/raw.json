@@ -1,0 +1,14 @@
+{
+  "id": 12345678,
+  "full_name": "kubernetes/kubernetes",
+  "html_url": "https://github.com/kubernetes/kubernetes",
+  "description": "Production-Grade Container Scheduling and Management",
+  "homepage": "https://kubernetes.io",
+  "language": "Go",
+  "topics": ["kubernetes", "containers", "orchestration", "go"],
+  "stargazers_count": 109000,
+  "default_branch": "master",
+  "owner": { "login": "kubernetes" },
+  "pushed_at": "2026-04-14T22:00:00Z",
+  "created_at": "2014-06-06T22:56:04Z"
+}

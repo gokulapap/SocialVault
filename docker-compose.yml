@@ -1,0 +1,73 @@
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: socialvault
+      MINIO_ROOT_PASSWORD: socialvaultsecret
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+
+  ingestion:
+    build: .
+    command: ["ingest", "--provider", "demo", "--user", "default"]
+    environment:
+      QUEUE_BACKEND: redis
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_BACKEND: local
+      VAULT_ROOT: /vault
+      LOG_LEVEL: INFO
+    volumes:
+      - vault-data:/vault
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  processing:
+    build: .
+    command: ["process", "--user", "default"]
+    deploy:
+      replicas: 2
+    environment:
+      QUEUE_BACKEND: redis
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_BACKEND: local
+      VAULT_ROOT: /vault
+      LLM_BACKEND: rule_based
+      EMBEDDINGS_BACKEND: hashing
+    volumes:
+      - vault-data:/vault
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  api:
+    build: .
+    command: ["sh", "-c", "uvicorn socialvault.api.server:app --host 0.0.0.0 --port 8000"]
+    entrypoint: []
+    environment:
+      QUEUE_BACKEND: redis
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_BACKEND: local
+      VAULT_ROOT: /vault
+    ports:
+      - "8000:8000"
+    volumes:
+      - vault-data:/vault
+
+volumes:
+  vault-data:
+  minio-data:

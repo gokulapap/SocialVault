@@ -1,0 +1,51 @@
+# Processing workers are CPU-heavy (OCR, PDF parse, embeddings) — they
+# get larger requests and run on the cpu-bound node pool. The OCR sidecar
+# is bundled into the image; for very large workloads we'd split off
+# `processing-cpu` and `processing-gpu` deployments with selector hints
+# (`type=image` vs `type=video`).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: processing-worker
+  namespace: socialvault
+  labels:
+    app.kubernetes.io/component: processing
+spec:
+  replicas: 4
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: socialvault
+      app.kubernetes.io/component: processing
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: socialvault
+        app.kubernetes.io/component: processing
+    spec:
+      nodeSelector:
+        node-pool: cpu-bound
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: worker
+          image: ghcr.io/example/socialvault:latest
+          args: ["process", "--user", "default"]
+          envFrom:
+            - configMapRef: { name: socialvault-config }
+            - secretRef: { name: socialvault-secrets }
+          resources:
+            requests: { cpu: "1000m", memory: "1Gi" }
+            limits:   { cpu: "4000m", memory: "4Gi" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi

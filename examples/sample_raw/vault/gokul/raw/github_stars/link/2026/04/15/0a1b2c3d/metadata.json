@@ -1,0 +1,17 @@
+{
+  "ref": {
+    "user_id": "gokul",
+    "provider": "github_stars",
+    "content_type": "link",
+    "raw_id": "0a1b2c3d",
+    "path": "vault/gokul/raw/github_stars/link/2026/04/15/0a1b2c3d"
+  },
+  "external_id": "12345678",
+  "fetched_at": "2026-04-15T08:14:21Z",
+  "payload_hash": "b3:0a1b2c3d4e5f...",
+  "asset_hash": "b3:9988aabbccdd...",
+  "asset_filename": "README.md",
+  "asset_mime": "text/markdown",
+  "asset_bytes": 18342,
+  "schema_version": 1
+}
