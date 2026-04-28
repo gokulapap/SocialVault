@@ -1,7 +1,7 @@
-"""RawReader — read-only access to the RAW layer.
+"""RawReader — read-only access to the centralized RAW layer.
 
-There is intentionally no `update` or `delete` here. Reprocessing reads
-RAW and writes new processed records; it never mutates RAW.
+There is intentionally no `update` or `delete` here. RAW is the single
+source of truth and never gets mutated after a write commits.
 """
 from __future__ import annotations
 

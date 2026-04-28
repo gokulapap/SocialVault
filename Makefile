@@ -1,7 +1,7 @@
-.PHONY: install test lint type fmt docker compose up down e2e bench clean
+.PHONY: install test lint type fmt docker compose up down e2e mcp clean
 
 install:
-	pip install -e ".[dev,redis,s3,api,ai,embeddings,github,youtube,ocr]"
+	pip install -e ".[dev,redis,s3,github]"
 
 test:
 	SOCIALVAULT_OFFLINE=1 pytest -q
@@ -27,9 +27,9 @@ down:
 e2e:
 	socialvault ingest --provider demo --user gokul
 
-bench:
-	python -m tests.load.bench_pipeline --n 500
+mcp:
+	socialvault-mcp
 
 clean:
-	rm -rf .pytest_cache .ruff_cache .mypy_cache .vault .bench dist build
+	rm -rf .pytest_cache .ruff_cache .mypy_cache .vault dist build
 	find . -type d -name __pycache__ -exec rm -rf {} +

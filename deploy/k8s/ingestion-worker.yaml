@@ -1,5 +1,5 @@
 # Ingestion workers are network-bound (waiting on third-party APIs).
-# We scale them on queue depth via KEDA — see hpa.yaml.
+# Scale on queue depth via KEDA — see hpa.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,8 +19,6 @@ spec:
         app.kubernetes.io/name: socialvault
         app.kubernetes.io/component: ingestion
     spec:
-      nodeSelector:
-        node-pool: net-bound
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -29,8 +27,7 @@ spec:
         - name: worker
           image: ghcr.io/example/socialvault:latest
           imagePullPolicy: IfNotPresent
-          # The default CMD is overridden — workers run the same image
-          # but in `process`/`ingest` mode.
+          command: ["socialvault"]
           args: ["ingest", "--provider", "demo", "--user", "default"]
           envFrom:
             - configMapRef: { name: socialvault-config }

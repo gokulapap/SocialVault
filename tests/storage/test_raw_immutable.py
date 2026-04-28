@@ -1,6 +1,6 @@
 """Critical invariant: the RAW layer is append-only.
 
-If any of these tests ever fail, the RAW immutability promise is broken.
+If any of these tests fail, the RAW immutability promise is broken.
 """
 from __future__ import annotations
 
@@ -38,7 +38,6 @@ def test_payload_overwrite_refused(storage):
     w = RawWriter(storage)
     ref, _ = w.write(_item({"body": "hello"}))
     payload_path = ref.path + "/raw.json"
-    # Trying to mutate the payload directly through storage must fail.
     with pytest.raises(RawImmutabilityViolation):
         storage.put(payload_path, b"tampered", immutable=True)
 
@@ -47,7 +46,6 @@ def test_local_files_chmod_readonly(storage, vault_root):
     w = RawWriter(storage)
     ref, _ = w.write(_item({"body": "hello"}))
     path = vault_root / ref.path / "raw.json"
-    # We expect the local backend to chmod 444 (read-only).
     mode = path.stat().st_mode & 0o777
     assert mode & 0o222 == 0  # no write bit anywhere
 
@@ -65,5 +63,17 @@ def test_asset_round_trip(storage):
     asset = Asset(url="x", filename="a.bin", mime="application/octet-stream", bytes_=b"\x00\x01\x02")
     ref, created = w.write(_item({"body": "with asset"}, asset=asset))
     assert created is True
-    # Asset bytes are addressable at the path the writer emitted.
     assert storage.get(ref.path + "/a.bin") == b"\x00\x01\x02"
+
+
+def test_index_populated_on_write(storage):
+    """Writes must update the centralized item index."""
+    from socialvault.raw.index import RawIndex
+
+    w = RawWriter(storage)
+    w.write(_item({"body": "indexed"}))
+    entries = RawIndex(storage).list("u1")
+    assert len(entries) == 1
+    assert entries[0].user_id == "u1"
+    assert entries[0].provider == "demo"
+    assert entries[0].content_type == ContentType.TEXT

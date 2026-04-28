@@ -25,13 +25,6 @@ class Settings(BaseSettings):
     queue_backend: Literal["memory", "redis"] = "memory"
     redis_url: str = "redis://localhost:6379/0"
 
-    # Enrichment -------------------------------------------------------------
-    llm_backend: Literal["rule_based", "openai"] = "rule_based"
-    openai_api_key: str | None = None
-    llm_model: str = "gpt-4o-mini"
-    embeddings_backend: Literal["hashing", "sentence_transformers", "openai"] = "hashing"
-    embeddings_model: str = "text-embedding-3-small"
-
     # Provider credentials ---------------------------------------------------
     github_token: str | None = None
     twitter_bearer_token: str | None = None
@@ -42,9 +35,8 @@ class Settings(BaseSettings):
     pocket_consumer_key: str | None = None
     pocket_access_token: str | None = None
 
-    # Processing -------------------------------------------------------------
-    processing_max_bytes: int = 100 * 1024 * 1024
-    processing_ocr_lang: str = "eng"
+    # Misc -------------------------------------------------------------------
+    ingest_max_asset_bytes: int = 100 * 1024 * 1024
     log_level: str = "INFO"
 
 

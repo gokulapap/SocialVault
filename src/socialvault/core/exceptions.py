@@ -1,5 +1,5 @@
 """Typed exceptions. Each layer raises its own — never leak provider errors
-to the processing layer or storage errors to the API."""
+to the storage layer or vice versa."""
 from __future__ import annotations
 
 
@@ -17,14 +17,6 @@ class RawImmutabilityViolation(StorageError):
 
 class ProviderError(SocialVaultError):
     """Raised inside a provider plugin (auth, rate-limit, transport)."""
-
-
-class ProcessingError(SocialVaultError):
-    """Raised inside a processor (parse failure, OCR fail, transcript miss)."""
-
-
-class DedupeReject(SocialVaultError):
-    """Item rejected by dedupe — not an error per se, but flow-control."""
 
 
 class PluginNotFound(SocialVaultError):

@@ -1,15 +1,15 @@
 from .dlq import DeadLetterQueue
-from .queue import Job, Queue
 from .memory_queue import MemoryQueue
+from .queue import Job, Queue
 from .retry import retry_with_backoff
-from .workers import IngestionWorker, ProcessingWorker
+from .workers import IngestionWorker, drain_until_idle
 
 __all__ = [
     "DeadLetterQueue",
     "IngestionWorker",
     "Job",
     "MemoryQueue",
-    "ProcessingWorker",
     "Queue",
+    "drain_until_idle",
     "retry_with_backoff",
 ]

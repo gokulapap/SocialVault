@@ -1,45 +1,34 @@
 from .exceptions import (
-    DedupeReject,
     PluginNotFound,
-    ProcessingError,
     ProviderError,
     RawImmutabilityViolation,
-    StorageError,
     SocialVaultError,
+    StorageError,
 )
 from .ids import content_hash, deterministic_id, slug_for
 from .models import (
     Asset,
     AuthContext,
-    Category,
     Checkpoint,
     ContentType,
-    ProcessedItem,
-    ProcessingResult,
+    IndexEntry,
     ProviderItem,
     RawRecord,
     RawRef,
 )
 from .registry import (
-    list_processors,
     list_providers,
-    load_processor,
     load_provider,
-    register_processor,
     register_provider,
 )
 
 __all__ = [
     "Asset",
     "AuthContext",
-    "Category",
     "Checkpoint",
     "ContentType",
-    "DedupeReject",
+    "IndexEntry",
     "PluginNotFound",
-    "ProcessedItem",
-    "ProcessingError",
-    "ProcessingResult",
     "ProviderError",
     "ProviderItem",
     "RawImmutabilityViolation",
@@ -49,11 +38,8 @@ __all__ = [
     "StorageError",
     "content_hash",
     "deterministic_id",
-    "list_processors",
     "list_providers",
-    "load_processor",
     "load_provider",
-    "register_processor",
     "register_provider",
     "slug_for",
 ]

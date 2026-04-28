@@ -1,53 +1,47 @@
 """SocialVault CLI.
 
   socialvault ingest    --provider demo --user gokul
-  socialvault process   --user gokul                 # drain processing queue once
-  socialvault reprocess --user gokul --type pdf
-  socialvault search    --user gokul "kubernetes security"
+  socialvault list      --user gokul [--provider demo] [--type link]
+  socialvault search    --user gokul "kubernetes"
+  socialvault get       --user gokul --id <item_id>
+  socialvault stats     --user gokul
   socialvault providers list
-  socialvault status    --user gokul
+  socialvault dlq       --user gokul
+  socialvault mcp serve            # stdio MCP server
 """
 from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime
-from pathlib import Path
-from typing import Optional
 
 import typer
 
 from .config import get_settings
 from .core.models import ContentType
-from .core.registry import list_processors, list_providers
-from .dedupe.hash_dedupe import HashDedupe
-from .dedupe.semantic_dedupe import SemanticDedupe
-from .enrichment.ai_client import get_llm_client
-from .enrichment.embeddings import get_embedder
+from .core.registry import list_providers
 from .logging import configure_logging, get_logger
 from .orchestration.memory_queue import MemoryQueue
 from .orchestration.queue import Queue
 from .orchestration.workers import (
     INGEST_QUEUE,
-    PROCESS_QUEUE,
     IngestionWorker,
-    ProcessingWorker,
     drain_until_idle,
 )
-from .processing.engine import ProcessingEngine
-from .search.search import search as do_search
+from .raw.index import RawIndex
+from .raw.reader import RawReader
+from .raw.writer import RawWriter
 from .storage.factory import get_storage
 
 app = typer.Typer(
     add_completion=False,
-    help="SocialVault — universal knowledge ingestion + transformation.",
+    help="SocialVault — centralized resource for everything you save online.",
     rich_markup_mode="rich",
 )
 
 providers_app = typer.Typer(help="Manage providers")
-processors_app = typer.Typer(help="Manage processors")
+mcp_app = typer.Typer(help="Run the MCP server")
 app.add_typer(providers_app, name="providers")
-app.add_typer(processors_app, name="processors")
+app.add_typer(mcp_app, name="mcp")
 
 
 def _bootstrap() -> None:
@@ -61,17 +55,6 @@ def _build_queue() -> Queue:
         from .orchestration.redis_queue import RedisQueue
         return RedisQueue(s.redis_url)
     return MemoryQueue()
-
-
-def _build_engine(storage):
-    s = get_settings()
-    return ProcessingEngine(
-        storage,
-        enrichment=get_llm_client(s),
-        embedder=get_embedder(s),
-        hash_dedupe=HashDedupe(storage),
-        semantic_dedupe=SemanticDedupe(storage),
-    )
 
 
 # --- ingest ----------------------------------------------------------------
@@ -89,99 +72,126 @@ def ingest(
     queue = _build_queue()
 
     async def _run() -> None:
-        ing = IngestionWorker(queue, storage)
-        engine = _build_engine(storage)
-        proc = ProcessingWorker(queue, engine)
-        await ing.kick(provider, user)
+        worker = IngestionWorker(queue, storage)
+        await worker.kick(provider, user)
         log.info("cli.ingest.start", provider=provider, user=user)
-        await drain_until_idle([ing, proc], queue, qs=[INGEST_QUEUE, PROCESS_QUEUE])
+        await drain_until_idle([worker], queue, qs=[INGEST_QUEUE])
         log.info("cli.ingest.done")
 
     asyncio.run(_run())
 
 
-# --- process (drain only) --------------------------------------------------
+# --- list / search / get / stats ------------------------------------------
 
 
-@app.command()
-def process(
+@app.command("list")
+def list_items_cmd(
     user: str = typer.Option(..., "--user", "-u"),
+    provider: str | None = typer.Option(None, "--provider"),
+    type_: str | None = typer.Option(None, "--type"),
+    limit: int = typer.Option(20, "--limit", "-n"),
+    offset: int = typer.Option(0, "--offset"),
+    json_out: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Drain the processing queue once (useful when running workers from a
-    separate ingestion shell)."""
+    """List saved items, newest first."""
     _bootstrap()
     storage = get_storage()
-    queue = _build_queue()
-
-    async def _run() -> None:
-        engine = _build_engine(storage)
-        proc = ProcessingWorker(queue, engine)
-        await drain_until_idle([proc], queue, qs=[PROCESS_QUEUE])
-
-    asyncio.run(_run())
-    typer.echo(f"processed user={user}")
-
-
-# --- reprocess -------------------------------------------------------------
-
-
-@app.command()
-def reprocess(
-    user: str = typer.Option(..., "--user", "-u"),
-    type_: Optional[str] = typer.Option(None, "--type", help="Restrict to one content type"),
-    provider: Optional[str] = typer.Option(None, "--provider"),
-    since: Optional[str] = typer.Option(None, "--since", help="ISO date YYYY-MM-DD"),
-) -> None:
-    """Re-run processing on RAW. Never mutates RAW."""
-    _bootstrap()
-    storage = get_storage()
-    engine = _build_engine(storage)
-
     ct = ContentType(type_) if type_ else None
-    since_dt: datetime | None = None
-    if since:
-        since_dt = datetime.fromisoformat(since)
-
-    async def _run() -> int:
-        return await engine.reprocess(user, content_type=ct, provider=provider, since=since_dt)
-
-    n = asyncio.run(_run())
-    typer.echo(f"reprocessed {n} records")
-
-
-# --- search ----------------------------------------------------------------
+    entries = RawIndex(storage).list(
+        user, provider=provider, content_type=ct, limit=limit, offset=offset
+    )
+    if json_out:
+        typer.echo(json.dumps([e.model_dump(mode="json") for e in entries], indent=2, default=str))
+        return
+    if not entries:
+        typer.echo("(no items)")
+        return
+    for e in entries:
+        title = e.title or e.external_id
+        typer.echo(f"  [{e.content_type.value:8s}] {e.provider:14s} {e.fetched_at.date()}  {title}")
+        if e.source_url:
+            typer.echo(f"      {e.source_url}")
+        typer.echo(f"      id={e.item_id}")
 
 
 @app.command()
 def search(
-    query: str = typer.Argument(..., help="Search query"),
+    query: str = typer.Argument(...),
     user: str = typer.Option(..., "--user", "-u"),
-    limit: int = typer.Option(10, "--limit", "-n"),
-    json_out: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+    limit: int = typer.Option(20, "--limit", "-n"),
+    json_out: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Search the knowledge base."""
+    """Token-overlap search over the item index."""
     _bootstrap()
     storage = get_storage()
-    embedder = get_embedder()
-
-    async def _run() -> list[dict]:
-        return await do_search(storage, user, query, limit=limit, embedder=embedder)
-
-    results = asyncio.run(_run())
+    entries = RawIndex(storage).search(user, query, limit=limit)
     if json_out:
-        typer.echo(json.dumps(results, indent=2, default=str))
+        typer.echo(json.dumps([e.model_dump(mode="json") for e in entries], indent=2, default=str))
         return
-    if not results:
+    if not entries:
         typer.echo("no matches")
         return
-    for r in results:
-        typer.echo(f"• [{r.get('category')}] {r.get('title')}")
-        if r.get("summary"):
-            typer.echo(f"    {r['summary'][:160]}")
-        typer.echo(f"    {r.get('md_path')}")
+    for e in entries:
+        title = e.title or e.external_id
+        typer.echo(f"  [{e.content_type.value}] {title}")
+        if e.source_url:
+            typer.echo(f"      {e.source_url}")
+        typer.echo(f"      id={e.item_id}  provider={e.provider}")
 
 
-# --- providers / processors discovery --------------------------------------
+@app.command()
+def get(
+    user: str = typer.Option(..., "--user", "-u"),
+    id_: str = typer.Option(..., "--id"),
+    payload: bool = typer.Option(True, "--payload/--no-payload", help="Include the raw provider payload"),
+) -> None:
+    """Print one item's metadata + optional payload as JSON."""
+    _bootstrap()
+    storage = get_storage()
+    entry = RawIndex(storage).get(user, id_)
+    if entry is None:
+        typer.echo(json.dumps({"error": "not_found", "id": id_}))
+        raise typer.Exit(1)
+    out: dict = {"item": entry.model_dump(mode="json")}
+    if payload:
+        reader = RawReader(storage)
+        from .core.models import RawRef
+        ref = RawRef(
+            user_id=entry.user_id,
+            provider=entry.provider,
+            content_type=entry.content_type,
+            raw_id=entry.raw_id,
+            path=entry.raw_path,
+        )
+        try:
+            out["payload"] = reader.read_payload(ref)
+        except Exception as e:  # noqa: BLE001
+            out["payload_error"] = str(e)
+    typer.echo(json.dumps(out, indent=2, default=str))
+
+
+@app.command()
+def stats(
+    user: str = typer.Option(..., "--user", "-u"),
+    json_out: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compact summary of items per provider / content type."""
+    _bootstrap()
+    storage = get_storage()
+    s = RawIndex(storage).stats(user)
+    if json_out:
+        typer.echo(json.dumps(s, indent=2))
+        return
+    typer.echo(f"user={user}  total={s['total']}")
+    typer.echo("by provider:")
+    for k, v in sorted(s["by_provider"].items(), key=lambda kv: -kv[1]):
+        typer.echo(f"  {k:14s} {v}")
+    typer.echo("by content type:")
+    for k, v in sorted(s["by_content_type"].items(), key=lambda kv: -kv[1]):
+        typer.echo(f"  {k:14s} {v}")
+
+
+# --- providers / dlq / mcp ------------------------------------------------
 
 
 @providers_app.command("list")
@@ -189,44 +199,6 @@ def providers_list() -> None:
     """Show every provider plugin currently registered."""
     for name, cls in sorted(list_providers().items()):
         typer.echo(f"  {name:18s}  {cls.__module__}.{cls.__name__}")
-
-
-@processors_app.command("list")
-def processors_list() -> None:
-    """Show every processor plugin currently registered."""
-    for name, cls in sorted(list_processors().items()):
-        typer.echo(f"  {name:18s}  {cls.__module__}.{cls.__name__}  (v{getattr(cls, 'version', '?')})")
-
-
-# --- status ----------------------------------------------------------------
-
-
-@app.command()
-def status(
-    user: str = typer.Option(..., "--user", "-u"),
-) -> None:
-    """Print a compact summary of the user's vault."""
-    _bootstrap()
-    storage = get_storage()
-    from .processed.index import IndexStore
-    idx = IndexStore(storage)
-    by_cat: dict[str, int] = {}
-    by_provider: dict[str, int] = {}
-    n = 0
-    for rec in idx.iter_records(user):
-        by_cat[rec.get("category", "?")] = by_cat.get(rec.get("category", "?"), 0) + 1
-        by_provider[rec.get("provider", "?")] = by_provider.get(rec.get("provider", "?"), 0) + 1
-        n += 1
-    typer.echo(f"user={user}  records={n}")
-    typer.echo("by category:")
-    for k, v in sorted(by_cat.items(), key=lambda kv: -kv[1]):
-        typer.echo(f"  {k:14s} {v}")
-    typer.echo("by provider:")
-    for k, v in sorted(by_provider.items(), key=lambda kv: -kv[1]):
-        typer.echo(f"  {k:14s} {v}")
-
-
-# --- DLQ peek --------------------------------------------------------------
 
 
 @app.command()
@@ -248,7 +220,16 @@ def dlq(
         typer.echo(ln)
 
 
-_ = Path  # keep typer happy for path types in some envs
+@mcp_app.command("serve")
+def mcp_serve() -> None:
+    """Run the MCP server over stdio. Wire this into your MCP client's
+    `mcpServers` config to expose the vault as MCP tools."""
+    _bootstrap()
+    from .mcp.server import run_stdio
+    asyncio.run(run_stdio())
+
+
+_ = RawWriter  # keep RawWriter import used (helps import-cycle detection)
 
 
 if __name__ == "__main__":

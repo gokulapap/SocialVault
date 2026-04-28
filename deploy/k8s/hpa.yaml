@@ -1,5 +1,4 @@
-# Queue-depth HPAs powered by KEDA — independent scaling for ingestion vs.
-# processing because the two pools have different bottlenecks.
+# KEDA queue-depth autoscaler for the ingestion pool.
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
@@ -19,36 +18,17 @@ spec:
         listName: sv:q:ingest
         listLength: "10"
 ---
-apiVersion: keda.sh/v1alpha1
-kind: ScaledObject
-metadata:
-  name: processing-hpa
-  namespace: socialvault
-spec:
-  scaleTargetRef:
-    name: processing-worker
-  minReplicaCount: 4
-  maxReplicaCount: 200
-  pollingInterval: 15
-  cooldownPeriod: 90
-  triggers:
-    - type: redis
-      metadata:
-        address: socialvault-redis:6379
-        listName: sv:q:process
-        listLength: "20"
----
-# Keep a CPU-based HPA on the API as a safety net.
+# CPU-based HPA on the MCP server as a baseline.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: api-hpa
+  name: mcp-server-hpa
   namespace: socialvault
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: api
+    name: mcp-server
   minReplicas: 2
   maxReplicas: 20
   metrics:

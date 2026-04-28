@@ -28,5 +28,5 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/component: api
-      ports: [{ protocol: TCP, port: 8000 }]
+              app.kubernetes.io/component: mcp
+      ports: [{ protocol: TCP, port: 8765 }]

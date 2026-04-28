@@ -1,12 +1,12 @@
-"""Plugin registry. Two ways to register a plugin:
+"""Provider plugin registry. Two ways to register:
 
-  1. Decorate it with `@register_provider("name")` / `@register_processor(...)`.
+  1. Decorate the class with `@register_provider("name")`.
   2. Ship it in a separate package and declare an entry point under
-     `socialvault.providers` / `socialvault.processors`. Discovery is lazy.
+     `socialvault.providers`. Discovery is lazy.
 
-The plugin marketplace described in the README is just (2): publish a wheel
-that declares the entry point, install it, and `socialvault providers list`
-will pick it up.
+Out-of-tree plugins are how the ecosystem grows: publish a wheel that
+declares the entry point, install it, and `socialvault providers list`
+picks it up.
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from typing import Callable, TypeVar
 from .exceptions import PluginNotFound
 
 _PROVIDERS: dict[str, type] = {}
-_PROCESSORS: dict[str, type] = {}
 
 T = TypeVar("T", bound=type)
 
@@ -24,13 +23,6 @@ T = TypeVar("T", bound=type)
 def register_provider(name: str) -> Callable[[T], T]:
     def deco(cls: T) -> T:
         _PROVIDERS[name] = cls
-        return cls
-    return deco
-
-
-def register_processor(content_type: str) -> Callable[[T], T]:
-    def deco(cls: T) -> T:
-        _PROCESSORS[content_type] = cls
         return cls
     return deco
 
@@ -55,21 +47,8 @@ def list_providers() -> dict[str, type]:
     return out
 
 
-def list_processors() -> dict[str, type]:
-    out = dict(_load_entry_points("socialvault.processors"))
-    out.update(_PROCESSORS)
-    return out
-
-
 def load_provider(name: str) -> type:
     plugins = list_providers()
     if name not in plugins:
         raise PluginNotFound(f"provider '{name}' not registered")
     return plugins[name]
-
-
-def load_processor(content_type: str) -> type:
-    plugins = list_processors()
-    if content_type not in plugins:
-        raise PluginNotFound(f"processor for '{content_type}' not registered")
-    return plugins[content_type]

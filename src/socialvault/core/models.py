@@ -1,20 +1,19 @@
 """Domain models. The shape of these objects is the system's contract.
 
-There are *exactly* three kinds of records that flow through SocialVault:
+Two kinds of records flow through SocialVault:
 
   ProviderItem  — what a provider plugin emits during ingestion.
-  RawRecord     — the immutable record stored in the RAW layer.
-  ProcessedItem — the normalized, enriched, searchable record.
+  RawRecord     — the immutable record stored in the centralized RAW layer.
 
-Provider plugins must NEVER produce a ProcessedItem. Processors must NEVER
-mutate a RawRecord. These boundaries are the heart of the architecture and
-are enforced by typing.
+The RAW layer is the authoritative store. There is no parsed / processed /
+knowledge layer — the MCP server reads RAW directly. If higher-level
+processing is ever added, it must live downstream of RAW and never mutate it.
 """
 from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -31,21 +30,6 @@ class ContentType(str, Enum):
     VIDEO = "video"
     TEXT = "text"
     DOCUMENT = "document"
-
-
-class Category(str, Enum):
-    """Coarse top-level taxonomy. Tags are free-form below this level."""
-    AI = "ai"
-    SECURITY = "security"
-    DEVOPS = "devops"
-    DATA = "data"
-    PRODUCT = "product"
-    ENGINEERING = "engineering"
-    DESIGN = "design"
-    SCIENCE = "science"
-    BUSINESS = "business"
-    PERSONAL = "personal"
-    OTHER = "other"
 
 
 # --- ingestion side --------------------------------------------------------
@@ -78,9 +62,8 @@ class Checkpoint(BaseModel):
 class ProviderItem(BaseModel):
     """The unit of work emitted by `ProviderPlugin.fetch_items`.
 
-    Crucially, this object carries the *unprocessed* provider payload. The
-    provider has not extracted, summarized, or enriched anything — that's the
-    processing engine's job. The decoupling is on purpose.
+    Carries the *unprocessed* provider payload. The provider does not parse,
+    summarize, or enrich anything — it just ingests.
     """
     external_id: str
     provider: str
@@ -90,13 +73,18 @@ class ProviderItem(BaseModel):
     """Original, unmodified provider response. Goes straight to RAW."""
     asset: Asset | None = None
     fetched_at: datetime = Field(default_factory=utcnow)
+    title: str | None = None
+    """Optional display title; the provider sets it when it knows.
+    Used purely for the MCP item index — never modifies the payload."""
+    source_url: str | None = None
+    """Canonical link to the source content if any."""
 
 
 # --- RAW layer -------------------------------------------------------------
 
 
 class RawRef(BaseModel):
-    """A pointer into the RAW layer. Stable across reprocessing."""
+    """A pointer into the RAW layer. Stable across re-ingestion."""
     user_id: str
     provider: str
     content_type: ContentType
@@ -123,60 +111,30 @@ class RawRecord(BaseModel):
     asset_filename: str | None = None
     asset_mime: str | None = None
     asset_bytes: int | None = None
+    title: str | None = None
+    source_url: str | None = None
     schema_version: int = 1
 
 
-# --- processing side -------------------------------------------------------
+class IndexEntry(BaseModel):
+    """Lightweight per-item record for the centralized item index.
 
-
-class MediaRef(BaseModel):
-    kind: Literal["image", "video", "pdf", "audio", "doc"]
-    url: str | None = None
-    raw_path: str | None = None
-    thumbnail: str | None = None
-
-
-class ProcessedItem(BaseModel):
-    """Unified, normalized schema. This is what the knowledge layer indexes
-    and what the API returns."""
-
-    id: str
-    """Deterministic — same RawRef + processor_version → same id."""
+    Held in `vault/{user}/index/items.json`. Built and updated by
+    RawWriter at write time so the MCP server can list / search items
+    without walking the RAW directory tree.
+    """
+    item_id: str
+    """Stable: hash(user, provider, content_type, raw_id)."""
     user_id: str
     provider: str
     content_type: ContentType
-
-    title: str
-    cleaned_text: str
-    summary: str | None = None
+    raw_id: str
+    raw_path: str
+    external_id: str
+    fetched_at: datetime
+    title: str | None = None
     source_url: str | None = None
-    media_refs: list[MediaRef] = Field(default_factory=list)
-    author: str | None = None
-
-    created_at: datetime | None = None
-    """When the underlying content was originally created (per provider)."""
-    ingested_at: datetime
-    """When SocialVault first ingested it."""
-    processed_at: datetime
-    """When the current processed record was produced."""
-
-    tags: list[str] = Field(default_factory=list)
-    category: Category = Category.OTHER
-    embeddings: list[float] | None = None
-
-    raw_ref_path: str
-    """Pointer back to the RAW record this came from. Required."""
-    processor_name: str
-    processor_version: str
-
-    extra: dict[str, Any] = Field(default_factory=dict)
-    """Processor-specific extras (e.g. PDF page count, video duration)."""
-
-
-class ProcessingResult(BaseModel):
-    """What a Processor returns. Wrapped so the engine can attach errors,
-    timing, retries without touching the ProcessedItem."""
-    item: ProcessedItem | None = None
-    error: str | None = None
-    duration_ms: int = 0
-    retries: int = 0
+    has_asset: bool = False
+    asset_filename: str | None = None
+    asset_mime: str | None = None
+    asset_bytes: int | None = None

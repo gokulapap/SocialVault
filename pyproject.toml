@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "socialvault"
-version = "0.1.0"
-description = "Universal knowledge ingestion + transformation platform"
+version = "0.2.0"
+description = "Centralized resource for everything you save online — exposed via MCP"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
@@ -22,22 +22,13 @@ dependencies = [
     "python-slugify>=8.0",
     "tenacity>=8.2",
     "blake3>=0.4",
-    "pypdf>=4.0",
-    "readability-lxml>=0.8",
-    "lxml>=5.1",
-    "beautifulsoup4>=4.12",
-    "pillow>=10.2",
+    "mcp>=1.2",
 ]
 
 [project.optional-dependencies]
-ocr = ["pytesseract>=0.3.10"]
-ai  = ["openai>=1.30", "tiktoken>=0.7"]
-embeddings = ["sentence-transformers>=2.7", "numpy>=1.26"]
 redis = ["redis>=5.0"]
 s3 = ["boto3>=1.34"]
-api = ["fastapi>=0.110", "uvicorn[standard]>=0.29"]
 github = ["PyGithub>=2.3"]
-youtube = ["youtube-transcript-api>=0.6"]
 dev = [
     "pytest>=8.1",
     "pytest-asyncio>=0.23",
@@ -46,11 +37,11 @@ dev = [
     "mypy>=1.10",
     "freezegun>=1.4",
     "respx>=0.21",
-    "locust>=2.27",
 ]
 
 [project.scripts]
-socialvault = "socialvault.cli:app"
+socialvault     = "socialvault.cli:app"
+socialvault-mcp = "socialvault.mcp.server:main"
 
 [project.entry-points."socialvault.providers"]
 demo         = "socialvault.providers.demo:DemoProvider"
@@ -59,14 +50,6 @@ github_stars = "socialvault.providers.github_stars:GitHubStarsProvider"
 reddit_saved = "socialvault.providers.reddit_saved:RedditSavedProvider"
 youtube      = "socialvault.providers.youtube_liked:YouTubeLikedProvider"
 pocket       = "socialvault.providers.pocket:PocketProvider"
-
-[project.entry-points."socialvault.processors"]
-pdf      = "socialvault.processing.pdf_processor:PDFProcessor"
-image    = "socialvault.processing.image_processor:ImageProcessor"
-link     = "socialvault.processing.link_processor:LinkProcessor"
-video    = "socialvault.processing.video_processor:VideoProcessor"
-text     = "socialvault.processing.text_processor:TextProcessor"
-document = "socialvault.processing.document_processor:DocumentProcessor"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/socialvault"]

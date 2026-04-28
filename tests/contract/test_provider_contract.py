@@ -1,12 +1,8 @@
-"""Contract tests every provider plugin must pass.
+"""Contract every provider plugin must satisfy.
 
 Run a registered provider through `authenticate / fetch_items / normalize /
-download_assets / checkpoint_sync` and assert the shape of the items.
-
-For network-bound providers (twitter, github_stars, …) the contract test
-is gated by env vars — if the credentials aren't there, the test is
-skipped, not failed. The DemoProvider runs unconditionally because it has
-no external dependencies.
+download_assets / checkpoint_sync` and assert item shape. Network-bound
+providers are skipped if creds are absent.
 """
 from __future__ import annotations
 
@@ -14,7 +10,7 @@ import os
 
 import pytest
 
-from socialvault.core.models import ContentType, Checkpoint, ProviderItem
+from socialvault.core.models import Checkpoint, ContentType, ProviderItem
 from socialvault.core.registry import list_providers
 
 
@@ -49,10 +45,8 @@ async def test_provider_emits_valid_items(name):
         assert item.user_id == "contract-user"
         assert isinstance(item.content_type, ContentType)
         assert isinstance(item.payload, dict) and item.payload
-        # normalize must be a function of item alone
         item2 = plugin.normalize_metadata(item)
         assert item2.external_id == item.external_id
-        # download_assets returns a ProviderItem (possibly the same one)
         item3 = await plugin.download_assets(item2)
         assert isinstance(item3, ProviderItem)
         seen += 1
@@ -60,6 +54,6 @@ async def test_provider_emits_valid_items(name):
             break
 
     if name == "demo":
-        # demo has 6 hardcoded items
-        assert seen == 5  # we break after 5
+        # demo has 5 items.
+        assert seen == 5
     await plugin.checkpoint_sync(last_id="x")
