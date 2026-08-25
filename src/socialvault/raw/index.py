@@ -15,24 +15,33 @@ For ~100K items per user this is fine. Beyond that, swap the implementation
 to SQLite/DuckDB without changing the public API. The MCP server only
 talks to `RawIndex.search/list/get` — never directly to the JSON file.
 
-Concurrency: per-user process-local lock prevents intra-process races. In
-multi-process deployments, a single ingestion writer per (user, provider)
-is the simplest invariant — KEDA scales out *across* providers, not
-within a provider.
+Concurrency: a per-user process-local lock prevents intra-process races. The
+JSON read-modify-write representation requires one ingestion writer process;
+the provided deployment enforces that invariant.
 """
+
 from __future__ import annotations
 
+import builtins
 import json
 import threading
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from typing import Iterable, Iterator
+from typing import Any, TypedDict, cast
 
-from ..core.exceptions import StorageError
-from ..core.models import ContentType, IndexEntry
+from ..core.exceptions import IndexCorruptionError, StorageError
+from ..core.ids import item_id
+from ..core.models import ContentType, IndexEntry, RawRecord
 from ..storage.base import StorageBackend
 from ..storage.paths import PathBuilder
 
 _LOCKS: dict[str, threading.Lock] = {}
+
+
+class VaultStats(TypedDict):
+    total: int
+    by_provider: dict[str, int]
+    by_content_type: dict[str, int]
 
 
 class RawIndex:
@@ -46,6 +55,51 @@ class RawIndex:
             data = self._load(entry.user_id)
             data[entry.item_id] = entry.model_dump(mode="json")
             self._save(entry.user_id, data)
+
+    def upsert_record(self, record: RawRecord) -> IndexEntry:
+        """Project an immutable metadata record into the query index."""
+        entry = self.entry_from_record(record)
+        self.upsert(entry)
+        return entry
+
+    @staticmethod
+    def entry_from_record(record: RawRecord) -> IndexEntry:
+        ref = record.ref
+        return IndexEntry(
+            item_id=item_id(
+                ref.user_id,
+                ref.provider,
+                ref.content_type.value,
+                ref.raw_id,
+            ),
+            user_id=ref.user_id,
+            provider=ref.provider,
+            content_type=ref.content_type,
+            raw_id=ref.raw_id,
+            raw_path=ref.path,
+            external_id=record.external_id,
+            fetched_at=record.fetched_at,
+            title=record.title,
+            source_url=record.source_url,
+            has_asset=record.asset_filename is not None,
+            asset_filename=record.asset_filename,
+            asset_mime=record.asset_mime,
+            asset_bytes=record.asset_bytes,
+        )
+
+    def rebuild(self, user_id: str) -> int:
+        """Recreate a user's query index from committed immutable records."""
+        from .reader import RawReader
+
+        rebuilt: dict[str, dict[str, Any]] = {}
+        reader = RawReader(self.storage)
+        for ref in reader.iter_refs(user_id):
+            record = reader.read_metadata(ref)
+            entry = self.entry_from_record(record)
+            rebuilt[entry.item_id] = entry.model_dump(mode="json")
+        with self._lock(user_id):
+            self._save(user_id, rebuilt)
+        return len(rebuilt)
 
     def delete(self, user_id: str, item_id: str) -> None:
         with self._lock(user_id):
@@ -68,13 +122,15 @@ class RawIndex:
         content_type: ContentType | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[IndexEntry]:
+    ) -> builtins.list[IndexEntry]:
+        if limit < 0 or offset < 0:
+            raise ValueError("limit and offset must be non-negative")
         items = self._iter(user_id, provider=provider, content_type=content_type)
         # Newest first.
         items_sorted = sorted(items, key=lambda e: e.fetched_at, reverse=True)
         return items_sorted[offset : offset + limit]
 
-    def search(self, user_id: str, query: str, *, limit: int = 20) -> list[IndexEntry]:
+    def search(self, user_id: str, query: str, *, limit: int = 20) -> builtins.list[IndexEntry]:
         """Token-overlap match over title + provider + external_id + url.
 
         We do not parse RAW payloads here — that's outside this version's
@@ -83,7 +139,7 @@ class RawIndex:
         q = {t.lower() for t in query.split() if t.strip()}
         if not q:
             return []
-        scored: list[tuple[int, IndexEntry]] = []
+        scored: builtins.list[tuple[int, IndexEntry]] = []
         for entry in self._iter(user_id):
             corpus = " ".join(
                 str(x or "")
@@ -98,11 +154,10 @@ class RawIndex:
             score = sum(1 for t in q if t in corpus)
             if score:
                 scored.append((score, entry))
-        scored.sort(key=lambda x: (-x[0], x[1].fetched_at), reverse=False)
-        scored.sort(key=lambda x: -x[0])
+        scored.sort(key=lambda pair: (pair[0], pair[1].fetched_at), reverse=True)
         return [e for _, e in scored[:limit]]
 
-    def stats(self, user_id: str) -> dict:
+    def stats(self, user_id: str) -> VaultStats:
         per_provider: dict[str, int] = {}
         per_type: dict[str, int] = {}
         n = 0
@@ -132,14 +187,19 @@ class RawIndex:
                 continue
             yield e
 
-    def _load(self, user_id: str) -> dict[str, dict]:
+    def _load(self, user_id: str) -> dict[str, dict[str, Any]]:
         path = PathBuilder.items_index(user_id)
         try:
-            return json.loads(self.storage.get(path))
+            loaded = json.loads(self.storage.get(path))
         except StorageError:
             return {}
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            raise IndexCorruptionError(f"invalid item index: {path}") from e
+        if not isinstance(loaded, dict):
+            raise IndexCorruptionError(f"item index must be a JSON object: {path}")
+        return cast(dict[str, dict[str, Any]], loaded)
 
-    def _save(self, user_id: str, data: dict[str, dict]) -> None:
+    def _save(self, user_id: str, data: dict[str, dict[str, Any]]) -> None:
         path = PathBuilder.items_index(user_id)
         self.storage.put(path, json.dumps(data, sort_keys=True).encode("utf-8"))
 

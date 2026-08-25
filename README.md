@@ -1,265 +1,202 @@
 # SocialVault
 
-> A centralized resource for everything you save online — exposed via MCP.
+SocialVault collects resources you saved across supported services, preserves
+each provider payload in an immutable local or S3-backed RAW vault, and exposes
+the vault through a Model Context Protocol (MCP) server.
 
-SocialVault collects bookmarks/saves/stars/likes from many providers
-(Twitter, GitHub, Reddit, YouTube, Pocket, …), persists every item in an
-immutable centralized RAW layer, and exposes the whole vault as an
-[**MCP server**](https://modelcontextprotocol.io) so any MCP-compatible
-client (Cursor, Continue, and any LLM desktop app that speaks MCP) can
-browse and read the lot.
+The project deliberately does not summarize, embed, or rewrite saved content.
+The original provider payload is the source of truth; display metadata is kept
+in a rebuildable index beside it.
 
-There is **no parsing**, **no AI summarization**, and **no knowledge
-graph**. The product is the central store + MCP surface. If higher-level
-processing is wanted later, it must run downstream of RAW and never
-mutate it.
+## What works
 
----
+- Python 3.11 local setup with an isolated virtual environment.
+- Demo ingestion with no credentials or network access.
+- GitHub stars, Reddit saved items, X/Twitter bookmarks, and YouTube liked
+  videos through their current APIs.
+- Immutable local filesystem storage and atomic conditional S3 writes.
+- Memory or Redis ingestion queues, retry handling, checkpoints, and a DLQ.
+- CLI list, search, get, stats, diagnose, reindex, enqueue, and worker commands.
+- MCP tools and resources over stdio, verified with the official Python client.
+- Docker Compose for Redis, demo ingestion, and an attachable MCP process.
+- A correctness-first Kubernetes worker template with one index writer.
 
-## Why this exists
+Pocket is not advertised as a provider because Mozilla shut down Pocket and
+its API in 2025. YouTube uses OAuth refresh credentials because an API key
+cannot read private liked-video data.
 
-Every "save for later" lives in a different silo with its own format and
-its own way of going dark (rate-limit, deprecation, account loss).
-SocialVault solves three problems:
-
-1. **Capture** — uniform plugin contract across every provider.
-2. **Preserve** — original bytes in an append-only RAW layer.
-3. **Expose** — one MCP server lets your AI tools read it all.
-
----
-
-## Architecture
-
-```
-┌──────────────────────────────────────────────────────────────────┐
-│   Provider plugins                                               │
-│   (twitter, github_stars, reddit_saved, youtube, pocket, …)      │
-└───────────────────────────────┬──────────────────────────────────┘
-                                │ ProviderItem
-                                ▼
-                       ┌────────────────────┐
-                       │  Ingestion queue   │   memory | redis
-                       └─────────┬──────────┘
-                                 │
-                                 ▼
-                       ┌────────────────────┐
-                       │  IngestionWorker   │
-                       └─────────┬──────────┘
-                                 │ RawWriter (immutable)
-                                 ▼
-┌──────────────────────────────────────────────────────────────────┐
-│                 RAW layer  (centralized resource)                │
-│   /vault/{user}/raw/{provider}/{type}/YYYY/MM/DD/{raw_id}/       │
-│       raw.json        — provider response, unmodified            │
-│       metadata.json   — envelope: hashes, timestamps, etag       │
-│       <asset>         — original PDF / image / README / …        │
-│   /vault/{user}/index/items.json   — searchable item index       │
-└─────────────────────────┬────────────────────────────────────────┘
-                          │
-                          ▼
-                ┌──────────────────────┐
-                │     MCP server       │   stdio, ready for any
-                │  (socialvault-mcp)   │   MCP-compatible client
-                └──────────────────────┘
-```
-
-**Hard rules enforced in code (and by tests in `tests/storage/`):**
-
-* The RAW layer is *append-only*. The local backend writes with
-  `O_EXCL | O_CREAT | O_WRONLY` and chmods files to `444`. The S3 backend
-  uses Object Lock (COMPLIANCE).
-* `RawReader` is read-only by type. There is no "update" path into RAW.
-* Re-ingesting the same content is a no-op — the path is keyed on the
-  payload's content hash, so two providers saving the same article
-  collapse into one record.
-* Every item in the index points back at its RAW directory; the MCP
-  server uses that to stream `raw.json` and signed-URL the asset.
-
----
-
-## Quickstart (local, 60 seconds)
+## Quick start
 
 ```bash
-# 1. Install
-pip install -e ".[redis,s3]"
+git clone <repository-url> SocialVault
+cd SocialVault
 
-# 2. Configure
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+
 cp .env.example .env
-
-# 3. Ingest the demo provider (no creds needed — emits 5 sample items)
-socialvault ingest --provider demo --user gokul
-
-# 4. List what you have
-socialvault list  --user gokul
-socialvault stats --user gokul
-socialvault search --user gokul "kubernetes"
+socialvault doctor
+socialvault ingest --provider demo --user demo
+socialvault list --user demo
+socialvault search --user demo kubernetes
+socialvault stats --user demo
 ```
 
-To bring in a real provider, set the relevant token in `.env` and:
+The default vault is `./.vault`. It is ignored by Git, and clean/build commands
+do not delete it.
 
-```bash
-socialvault ingest --provider github_stars --user gokul
-socialvault ingest --provider twitter      --user gokul
-socialvault ingest --provider pocket       --user gokul
+For a guided install, real-provider credentials, Docker, MCP client examples,
+and troubleshooting, read [docs/setup.md](docs/setup.md).
+
+## Main commands
+
+```text
+socialvault doctor
+socialvault providers list
+socialvault ingest  --provider demo --user demo
+socialvault list    --user demo [--provider demo] [--type link] [--json]
+socialvault search  --user demo "query" [--json]
+socialvault get     --user demo --id ITEM_ID
+socialvault stats   --user demo [--json]
+socialvault verify  --user demo [--json]
+socialvault reindex --user demo
+socialvault dlq     --user demo --tail 20
+
+# Durable Redis mode
+socialvault worker
+socialvault enqueue --provider github_stars --user demo
+
+# MCP stdio server
+socialvault-mcp
+socialvault mcp serve
 ```
 
----
+`socialvault ingest` is the simplest synchronous path: it queues one cycle,
+runs a worker in the same process, and exits non-zero if ingestion fails.
+`worker` plus `enqueue` is the durable Redis deployment path.
 
-## Using SocialVault as an MCP server
+## MCP client configuration
 
-The MCP server is the headline feature. Once installed, run:
-
-```bash
-socialvault-mcp           # stdio JSON-RPC; exits when client disconnects
-```
-
-Wire it into your MCP-compatible client. Most clients use the standard
-`mcpServers` block — drop this into the client's config file:
+Use absolute paths because desktop clients do not inherit an activated shell
+virtual environment:
 
 ```json
 {
   "mcpServers": {
     "socialvault": {
-      "command": "socialvault-mcp",
+      "command": "/absolute/path/to/SocialVault/.venv/bin/socialvault-mcp",
       "env": {
-        "VAULT_ROOT": "/Users/<you>/.socialvault",
-        "GITHUB_TOKEN": "ghp_…",
-        "TWITTER_BEARER_TOKEN": "AAAA…"
+        "VAULT_ROOT": "/absolute/path/to/SocialVault/.vault",
+        "STORAGE_BACKEND": "local",
+        "QUEUE_BACKEND": "memory"
       }
     }
   }
 }
 ```
 
-Restart the client; the SocialVault tools (`list_items`, `search_items`,
-`get_item`, …) become available wherever your client surfaces tools.
+The server exposes:
 
-### Tools the server exposes
+| Tool | Purpose |
+|---|---|
+| `list_providers` | Discover installed provider plugins. |
+| `list_items` | List and filter lightweight index entries. |
+| `search_items` | Search title, URL, provider, type, and external ID. |
+| `get_item` | Read an index entry, immutable metadata, and RAW payload. |
+| `get_asset_url` | Return a local file URL or S3 presigned URL. |
+| `vault_stats` | Count items by provider and content type. |
+| `ingest_now` | Run one synchronous provider cycle. |
 
-| Tool             | What it does |
-|------------------|--------------|
-| `list_providers` | All registered provider plugins. |
-| `list_items`     | Paginated item listing, filterable by provider / content type. |
-| `search_items`   | Token-overlap search over the index. |
-| `get_item`       | Full provider payload + metadata for one item. |
-| `get_asset_url`  | Signed URL for the item's binary asset (PDF / image / README). |
-| `vault_stats`    | Counts by provider and content type. |
-| `ingest_now`     | Run a synchronous ingestion cycle. |
+Resource templates:
 
-### Resource templates
+- `socialvault://{user}/items`
+- `socialvault://{user}/items/{item_id}`
 
-* `socialvault://{user}/items` — directory listing.
-* `socialvault://{user}/items/{item_id}` — one item as JSON.
+## Architecture
 
----
-
-## Repo layout
-
-```
-src/socialvault/
-  core/         domain models, IDs, hashing, plugin registry
-  storage/      backend abstraction (local FS, S3); path conventions
-  raw/          RawWriter (immutable), RawReader, RawIndex
-  providers/    ProviderPlugin SDK + reference plugins
-  orchestration/queue abstraction, IngestionWorker, retry, DLQ
-  mcp/          MCP server (stdio); the public surface of the vault
-  cli.py        Typer CLI entrypoint
-  config.py     pydantic-settings; single source for env reads
-  logging.py    structured logging — pinned to stderr (MCP owns stdout)
-tests/
-  contract/     provider contract tests
-  storage/      RAW immutability invariants
-  e2e/          ingest pipeline end-to-end (no network)
-  mcp/          MCP tool tests
-deploy/k8s/     Kustomize manifests for ingestion-worker, redis, MCP svc
-docs/           architecture + provider SDK
-examples/       sample RAW snapshot
+```text
+provider plugins
+      |
+      v
+memory / Redis queue -> ingestion worker -> immutable RAW records
+                                             |
+                                             +-> rebuildable JSON index
+                                                        |
+                                                        v
+                                               CLI + MCP stdio server
 ```
 
----
+Vault layout:
 
-## Provider plugin SDK (full example)
+```text
+vault/{user}/raw/{provider}/{type}/YYYY/MM/DD/{raw_id}/
+  raw.json
+  metadata.json
+  optional-asset
 
-```python
-from socialvault.providers import ProviderPlugin, register_provider
-from socialvault.core.models import (
-    AuthContext, Checkpoint, ContentType, ProviderItem,
-)
-
-@register_provider("hackernews_upvotes")
-class HackerNewsProvider(ProviderPlugin):
-    name = "hackernews_upvotes"
-
-    async def authenticate(self):
-        return AuthContext(provider=self.name)
-
-    async def fetch_items(self, since):
-        async for story in self._paginate(since.cursor):
-            yield ProviderItem(
-                external_id=str(story["id"]),
-                provider=self.name,
-                user_id=self.user_id,
-                content_type=ContentType.LINK,
-                payload=story,                       # goes straight to RAW
-                title=story.get("title"),            # used by MCP index
-                source_url=story.get("url"),
-            )
+vault/{user}/index/items.json
+vault/{user}/index/checkpoints.json
+vault/{user}/index/dlq.jsonl
 ```
 
-A plugin **only** ingests. It never parses, summarizes, or categorizes.
-That decoupling is what lets us add a parsing/knowledge layer downstream
-of RAW later without breaking anything.
+The payload hash determines `raw_id`. Deduplication is scoped to the same user,
+provider, and content type. Re-ingesting identical content on a later date
+returns the original reference. The item index can be recreated at any time
+with `socialvault reindex`; RAW files are never changed during rebuilding.
 
-See `docs/provider-sdk.md` for the full contract.
+### Immutability guarantees
 
----
+- Local immutable writes create a complete temporary file, fsync it, mark it
+  read-only, and atomically link it into place without overwriting a target.
+- S3 immutable writes use `If-None-Match: *`, so competing creates cannot both
+  replace the same key.
+- Both backends reject deletion of paths in the RAW namespace.
+- `raw.json` is the commit marker and is written after the asset and metadata.
+- The mutable index, checkpoints, and DLQ are stored outside RAW.
 
-## Production deploy
+## Providers
 
-Ingestion runs in K8s with a single deployment + KEDA-driven HPA on the
-Redis queue depth. The MCP server runs as a separate pod when you want
-remote MCP (the SDK supports SSE) or as a sidecar to a desktop client.
+| Name | Data | Credential model |
+|---|---|---|
+| `demo` | Five deterministic sample records | None |
+| `github_stars` | Authenticated user's starred repositories + README assets | GitHub token |
+| `reddit_saved` | Saved posts and comments | OAuth client + refresh token |
+| `twitter` | Authenticated user's bookmarks | OAuth 2.0 user access token |
+| `youtube` | Authenticated user's liked videos | OAuth client + refresh token |
+
+Providers fetch newest-first. A successful cycle checkpoints the newest
+external ID; the next cycle stops when it reaches that ID. Failed or partial
+cycles do not advance the checkpoint, so retrying is safe.
+
+Third-party plugins use the `socialvault.providers` entry-point group. See
+[docs/provider-sdk.md](docs/provider-sdk.md).
+
+## Development
 
 ```bash
-kustomize build deploy/k8s | kubectl apply -f -
+make install
+make check
 ```
 
-Manifests cover:
+`make check` runs Ruff, strict mypy, and the complete pytest suite. The suite
+includes the offline ingestion pipeline, local and S3 immutability contracts,
+Redis acknowledgement behavior, slow-worker draining, CLI quick start, MCP
+tool behavior, and a real MCP stdio protocol round trip.
 
-* `ingestion-worker` deployment + KEDA `ScaledObject` on `sv:q:ingest`
-* `redis` deployment + service
-* `mcp-server` deployment + service (SSE transport)
-* `socialvault-config` ConfigMap, `socialvault-secrets` Secret
-* `NetworkPolicy` default-deny
+## Deployment boundaries
 
----
+The MCP server currently supports stdio only. Run it directly from an MCP
+client or attach the client to `docker compose run --rm -T mcp`. The repository
+does not claim that stdio is an HTTP service.
 
-## What's in the repo vs. what's stubbed
+The Kubernetes template deploys only the Redis-backed ingestion worker. It uses
+one worker because the current per-user index is a JSON read-modify-write file;
+horizontal writers could lose concurrent index updates. Replace the index with
+a transactional database before scaling writers horizontally. Configure the
+container image, S3 bucket, workload identity, and provider secrets before
+applying the template.
 
-| Area | Status |
-|---|---|
-| Domain models, RAW immutability, plugin registry | **Implemented** |
-| Local + S3 storage backends | **Implemented** (S3 via boto3, optional) |
-| Provider SDK + demo + 5 reference plugins | **Implemented** |
-| RawIndex + lightweight search | **Implemented** |
-| Queue abstraction (memory, redis) + IngestionWorker | **Implemented** |
-| MCP server (stdio) — 7 tools, 2 resource templates | **Implemented & verified end-to-end against the official MCP client** |
-| CLI: ingest / list / get / search / stats / dlq / mcp serve | **Implemented** |
-| Tests: contract, RAW immutability, ingest e2e, MCP tools | **Implemented** |
-| K8s manifests, Dockerfile, docker-compose | **Implemented** |
-
-Everything that is real is real, and the demo provider lets you take the
-whole pipeline for a spin in under a minute with no credentials.
-
----
-
-## Future work (deliberately out of scope for v0.2)
-
-* Parsing / processing layer (PDF text extraction, OCR, transcript fetch)
-  — would live in `src/socialvault/processing/` and consume RawRefs.
-* AI enrichment (categorize / tag / summarize) and embeddings.
-* Hash + semantic dedupe beyond the RAW-payload hash that already runs.
-* Web UI on top of the MCP server.
-
-These are easy to layer in later precisely because RAW is immutable and
-the boundary is sharp.
+More design detail is in [docs/architecture.md](docs/architecture.md), and MCP
+usage is in [docs/mcp-server.md](docs/mcp-server.md).

@@ -3,14 +3,18 @@
 There is intentionally no `update` or `delete` here. RAW is the single
 source of truth and never gets mutated after a write commits.
 """
+
 from __future__ import annotations
 
 import json
-from typing import Iterator
+from collections.abc import Iterator
+from typing import Any, cast
 
 from ..core.exceptions import StorageError
+from ..core.ids import safe_segment
 from ..core.models import ContentType, RawRecord, RawRef
 from ..storage.base import StorageBackend
+from ..storage.paths import PathBuilder
 
 
 class RawReader:
@@ -23,12 +27,15 @@ class RawReader:
         path = ref.path + "/metadata.json"
         return RawRecord.model_validate_json(self.storage.get(path))
 
-    def read_payload(self, ref: RawRef) -> dict:
+    def read_payload(self, ref: RawRef) -> dict[str, Any]:
         path = ref.path + "/raw.json"
-        return json.loads(self.storage.get(path))
+        payload = json.loads(self.storage.get(path))
+        if not isinstance(payload, dict):
+            raise StorageError(f"RAW payload must be a JSON object: {path}")
+        return cast(dict[str, Any], payload)
 
     def read_asset(self, ref: RawRef, filename: str) -> bytes:
-        path = ref.path + "/" + filename
+        path = ref.path + "/" + safe_segment(filename)
         return self.storage.get(path)
 
     # --- iteration ----------------------------------------------------------
@@ -43,11 +50,7 @@ class RawReader:
 
         We treat the existence of `raw.json` as the commit marker — see
         RawWriter for why."""
-        prefix = f"vault/{user_id}/raw/"
-        if provider:
-            prefix += provider + "/"
-            if content_type:
-                prefix += content_type.value + "/"
+        prefix = PathBuilder.raw_prefix(user_id, provider, content_type)
         for path in self.storage.list(prefix):
             if not path.endswith("/raw.json"):
                 continue

@@ -9,11 +9,16 @@ by different processors over time.
 Subclass `ProviderPlugin` and implement the four methods. Optionally
 register the class with `@register_provider("name")` or by declaring an
 entry point in `socialvault.providers`.
+
+Checkpoint semantics are deliberately provider-neutral: ``since.cursor``
+is the external id of the newest item committed by the previous successful
+cycle. Built-in providers fetch newest-first and stop when they encounter it.
 """
+
 from __future__ import annotations
 
 import abc
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 from ..core.models import AuthContext, Checkpoint, ProviderItem
 
@@ -50,15 +55,11 @@ class ProviderPlugin(abc.ABC):
         """Hydrate `item.asset.bytes_` if there is a binary attachment.
         Default impl is a passthrough — text-only providers do nothing."""
 
-    @abc.abstractmethod
-    async def checkpoint_sync(self, last_id: str) -> None:
-        """Persist the cursor for the next run."""
-
 
 # A small convenience base for plugins that don't need normalization or
 # asset downloads — most do not.
 class SimpleProviderPlugin(ProviderPlugin):
-    def normalize_metadata(self, item: ProviderItem) -> ProviderItem:  # noqa: D401
+    def normalize_metadata(self, item: ProviderItem) -> ProviderItem:
         return item
 
     async def download_assets(self, item: ProviderItem) -> ProviderItem:

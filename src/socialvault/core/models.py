@@ -9,21 +9,21 @@ The RAW layer is the authoritative store. There is no parsed / processed /
 knowledge layer — the MCP server reads RAW directly. If higher-level
 processing is ever added, it must live downstream of RAW and never mutate it.
 """
+
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .ids import utcnow
 
-
 # --- enums -----------------------------------------------------------------
 
 
-class ContentType(str, Enum):
+class ContentType(StrEnum):
     PDF = "pdf"
     IMAGE = "image"
     LINK = "link"
@@ -37,6 +37,7 @@ class ContentType(str, Enum):
 
 class Asset(BaseModel):
     """A binary asset attached to a ProviderItem (image, pdf, video file)."""
+
     url: str
     filename: str | None = None
     mime: str | None = None
@@ -46,6 +47,7 @@ class Asset(BaseModel):
 class AuthContext(BaseModel):
     """Returned by ProviderPlugin.authenticate(). Opaque to the rest of the
     system — only the provider that produced it should read it."""
+
     model_config = ConfigDict(extra="allow")
     provider: str
     expires_at: datetime | None = None
@@ -53,6 +55,7 @@ class AuthContext(BaseModel):
 
 class Checkpoint(BaseModel):
     """Checkpoint state per (user, provider). Persisted by CheckpointStore."""
+
     user_id: str
     provider: str
     cursor: str | None = None
@@ -65,6 +68,7 @@ class ProviderItem(BaseModel):
     Carries the *unprocessed* provider payload. The provider does not parse,
     summarize, or enrich anything — it just ingests.
     """
+
     external_id: str
     provider: str
     user_id: str
@@ -85,6 +89,7 @@ class ProviderItem(BaseModel):
 
 class RawRef(BaseModel):
     """A pointer into the RAW layer. Stable across re-ingestion."""
+
     user_id: str
     provider: str
     content_type: ContentType
@@ -103,6 +108,7 @@ class RawRecord(BaseModel):
 
     The envelope itself never carries the asset bytes — those live next to it.
     """
+
     ref: RawRef
     external_id: str
     fetched_at: datetime
@@ -123,6 +129,7 @@ class IndexEntry(BaseModel):
     RawWriter at write time so the MCP server can list / search items
     without walking the RAW directory tree.
     """
+
     item_id: str
     """Stable: hash(user, provider, content_type, raw_id)."""
     user_id: str

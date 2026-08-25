@@ -24,9 +24,4 @@ spec:
     - to:
         - ipBlock: { cidr: 0.0.0.0/0 }
       ports: [{ protocol: TCP, port: 443 }]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/component: mcp
-      ports: [{ protocol: TCP, port: 8765 }]
+  ingress: []

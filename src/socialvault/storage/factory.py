@@ -1,4 +1,5 @@
 """Factory: pick a storage backend from settings."""
+
 from __future__ import annotations
 
 from ..config import Settings, get_settings

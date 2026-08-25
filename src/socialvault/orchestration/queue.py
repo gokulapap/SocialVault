@@ -1,28 +1,30 @@
 """Queue abstraction.
 
-Two queues run in parallel:
-  * `ingest`  — inbound provider work
-  * `process` — RAW refs ready for processing
+The `ingest` queue carries inbound provider cycles.
 
-A `Job` is the unit of work. It has a kind (provider name or content type),
-a payload (JSON-serializable), and a delivery counter. Workers ack on
-success; the queue redelivers on timeout or nack.
+A `Job` is the unit of work. It has a provider kind, a JSON-serializable
+payload, and a delivery counter. Workers acknowledge success and explicitly
+requeue a retryable delivery.
 """
+
 from __future__ import annotations
 
 import abc
 import json
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
 class Job:
     kind: str
-    payload: dict
+    payload: dict[str, Any]
     delivery_count: int = 0
     id: str = ""
     """Server-assigned. Empty when produced; set by the queue on enqueue."""
-    extras: dict = field(default_factory=dict)
+    extras: dict[str, Any] = field(default_factory=dict)
+    _receipt: str = field(default="", repr=False, compare=False)
+    """Backend receipt used for acknowledgement; never serialized."""
 
     def to_json(self) -> str:
         return json.dumps(
@@ -37,7 +39,7 @@ class Job:
         )
 
     @classmethod
-    def from_json(cls, s: str | bytes) -> "Job":
+    def from_json(cls, s: str | bytes) -> Job:
         d = json.loads(s)
         return cls(**d)
 

@@ -9,7 +9,7 @@ services:
       timeout: 2s
       retries: 5
 
-  ingestion:
+  demo:
     build: .
     entrypoint: ["socialvault"]
     command: ["ingest", "--provider", "demo", "--user", "default"]
@@ -25,9 +25,8 @@ services:
       redis:
         condition: service_healthy
 
-  # Local "MCP serve" container — wire your MCP client to attach to its
-  # stdio (e.g. via `docker compose exec`) or convert to SSE behind a
-  # reverse proxy in production.
+  # Stdio must be attached directly by an MCP client. Example client command:
+  # docker compose run --rm -T mcp
   mcp:
     build: .
     entrypoint: ["socialvault-mcp"]
@@ -39,6 +38,7 @@ services:
       VAULT_ROOT: /vault
     volumes:
       - vault-data:/vault
+    profiles: ["tools"]
 
 volumes:
   vault-data:

@@ -15,7 +15,7 @@ client — most clients document it in their settings):
 {
   "mcpServers": {
     "socialvault": {
-      "command": "socialvault-mcp",
+      "command": "/absolute/path/to/.venv/bin/socialvault-mcp",
       "env": {
         "VAULT_ROOT": "/Users/<you>/.socialvault",
         "GITHUB_TOKEN": "ghp_…"
@@ -73,14 +73,14 @@ thousands):
 
 ## Tested against the official MCP client SDK
 
-`tests/mcp/test_mcp_tools.py` drives the tool implementations directly,
-and a smoke test under `scripts/` (not committed; see the README) opens
-a real stdio session with `mcp.client.stdio.stdio_client` and asserts
-`initialize` + `list_tools` + `call_tool` round-trip cleanly.
+`tests/mcp/test_mcp_tools.py` drives the tool implementations directly.
+`tests/mcp/test_mcp_stdio.py` launches the real subprocess with the official
+client and verifies `initialize` plus `list_tools` over stdio.
 
 ## Known issues / future work
 
-* No SSE transport yet. Add `mcp.server.sse` for remote MCP.
+* No remote HTTP transport or remote authentication. The supported transport
+  is local stdio.
 * No prompts/completions surface. We rely on the client's reasoning
   ability rather than baking server-side prompts.
 * Search is token-overlap only. If a real search is needed, point the

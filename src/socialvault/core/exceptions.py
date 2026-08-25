@@ -1,5 +1,6 @@
 """Typed exceptions. Each layer raises its own — never leak provider errors
 to the storage layer or vice versa."""
+
 from __future__ import annotations
 
 
@@ -13,6 +14,14 @@ class StorageError(SocialVaultError):
 
 class RawImmutabilityViolation(StorageError):
     """Attempted to overwrite a path in the RAW layer."""
+
+
+class AssetTooLarge(SocialVaultError):
+    """An attachment exceeded the configured immutable-vault size limit."""
+
+
+class IndexCorruptionError(StorageError):
+    """An index file exists but is not valid JSON of the expected shape."""
 
 
 class ProviderError(SocialVaultError):

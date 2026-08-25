@@ -3,10 +3,11 @@
 The contract is intentionally tiny — bytes in, bytes out, plus a few atomic
 operations RAW depends on (`put_immutable`, `exists`). Anything richer
 belongs in the layer above (RawWriter / ProcessedWriter)."""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Iterator
+from collections.abc import Iterator
 
 
 class StorageBackend(ABC):

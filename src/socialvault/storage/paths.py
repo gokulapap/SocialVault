@@ -10,6 +10,7 @@ Layout:
   vault/{user}/index/checkpoints.json  — per-provider cursors
   vault/{user}/index/dlq.jsonl         — dead-letter queue
 """
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -19,6 +20,19 @@ from ..core.models import ContentType, RawRef
 
 
 class PathBuilder:
+    @staticmethod
+    def raw_prefix(
+        user_id: str,
+        provider: str | None = None,
+        content_type: ContentType | None = None,
+    ) -> str:
+        parts = ["vault", safe_segment(user_id), "raw"]
+        if provider is not None:
+            parts.append(safe_segment(provider))
+            if content_type is not None:
+                parts.append(safe_segment(content_type.value))
+        return "/".join(parts) + "/"
+
     @staticmethod
     def raw_dir(
         user_id: str,
@@ -44,8 +58,7 @@ class PathBuilder:
     @classmethod
     def raw_payload(cls, ref: RawRef, when: datetime) -> str:
         return (
-            cls.raw_dir(ref.user_id, ref.provider, ref.content_type, when, ref.raw_id)
-            + "/raw.json"
+            cls.raw_dir(ref.user_id, ref.provider, ref.content_type, when, ref.raw_id) + "/raw.json"
         )
 
     @classmethod

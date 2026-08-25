@@ -4,6 +4,7 @@ Proves the architecture: queue → IngestionWorker → RawWriter → RAW + index
 No network, no credentials, no processing — the centralized vault is the
 whole product.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -25,9 +26,7 @@ async def test_demo_ingest_end_to_end(storage):
     worker = IngestionWorker(queue, storage)
 
     await worker.kick("demo", "u1")
-    await asyncio.wait_for(
-        drain_until_idle([worker], queue, qs=[INGEST_QUEUE]), timeout=10.0
-    )
+    await asyncio.wait_for(drain_until_idle([worker], queue, qs=[INGEST_QUEUE]), timeout=10.0)
 
     entries = RawIndex(storage).list("u1", limit=100)
     # Demo ships 5 items — link, text, image, video, document.
@@ -40,8 +39,6 @@ async def test_demo_ingest_end_to_end(storage):
     assert img.asset_filename == "demo.png"
     # Idempotency — re-running ingest produces no new items.
     await worker.kick("demo", "u1")
-    await asyncio.wait_for(
-        drain_until_idle([worker], queue, qs=[INGEST_QUEUE]), timeout=10.0
-    )
+    await asyncio.wait_for(drain_until_idle([worker], queue, qs=[INGEST_QUEUE]), timeout=10.0)
     again = RawIndex(storage).list("u1", limit=100)
     assert len(again) == 5

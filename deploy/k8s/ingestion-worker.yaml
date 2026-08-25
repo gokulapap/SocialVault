@@ -1,5 +1,4 @@
-# Ingestion workers are network-bound (waiting on third-party APIs).
-# Scale on queue depth via KEDA — see hpa.yaml.
+# One writer avoids lost updates in the current JSON index implementation.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,7 +7,7 @@ metadata:
   labels:
     app.kubernetes.io/component: ingestion
 spec:
-  replicas: 2
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: socialvault
@@ -28,7 +27,7 @@ spec:
           image: ghcr.io/example/socialvault:latest
           imagePullPolicy: IfNotPresent
           command: ["socialvault"]
-          args: ["ingest", "--provider", "demo", "--user", "default"]
+          args: ["worker"]
           envFrom:
             - configMapRef: { name: socialvault-config }
             - secretRef: { name: socialvault-secrets }

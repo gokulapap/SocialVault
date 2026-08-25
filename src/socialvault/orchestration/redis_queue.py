@@ -2,6 +2,7 @@
 
 Wire-compatible with `MemoryQueue`. `redis` is an optional dep — import
 deferred."""
+
 from __future__ import annotations
 
 import uuid
@@ -14,7 +15,7 @@ from .queue import Job, Queue
 class RedisQueue(Queue):
     def __init__(self, url: str = "redis://localhost:6379/0", *, namespace: str = "sv") -> None:
         try:
-            import redis.asyncio as redis  # type: ignore
+            import redis.asyncio as redis
         except ImportError as e:  # pragma: no cover
             raise SocialVaultError("Install socialvault[redis] for RedisQueue") from e
         # Typed as Any so Pyright doesn't fight the dynamic async surface.
@@ -34,26 +35,37 @@ class RedisQueue(Queue):
         return job.id
 
     async def reserve(self, q: str, *, timeout_s: float = 5.0) -> Job | None:
-        # BLMOVE is atomic: pop from queue, push to inflight list. The
-        # processing-worker side reads from inflight when reclaiming
-        # abandoned jobs. (Reclaim logic is omitted here for brevity but
-        # mirrors any standard pattern; e.g. heartbeat + reaper.)
-        s = await self._r.blmove(
-            self._key(q), self._inflight(q), int(timeout_s) or 1
-        )
+        # BLMOVE is atomic: pop from the queue and push to inflight. A
+        # single long-lived worker recovers abandoned inflight jobs at startup.
+        s = await self._r.blmove(self._key(q), self._inflight(q), int(timeout_s) or 1)
         if not s:
             return None
         job = Job.from_json(s)
+        job._receipt = s
         job.delivery_count += 1
         return job
 
     async def ack(self, q: str, job: Job) -> None:
-        await self._r.lrem(self._inflight(q), 1, job.to_json())
+        receipt = job._receipt or job.to_json()
+        await self._r.lrem(self._inflight(q), 1, receipt)
 
     async def nack(self, q: str, job: Job, *, requeue: bool = True) -> None:
-        await self._r.lrem(self._inflight(q), 1, job.to_json())
+        receipt = job._receipt or job.to_json()
+        await self._r.lrem(self._inflight(q), 1, receipt)
         if requeue:
+            job._receipt = ""
             await self._r.rpush(self._key(q), job.to_json())
 
     async def size(self, q: str) -> int:
-        return await self._r.llen(self._key(q))
+        return int(await self._r.llen(self._key(q)))
+
+    async def recover_inflight(self, q: str) -> int:
+        """Return abandoned jobs to the queue before a single worker starts.
+
+        This must only run when no other worker is active. The provided
+        deployment intentionally has one writer, so startup recovery is safe.
+        """
+        recovered = 0
+        while await self._r.lmove(self._inflight(q), self._key(q), "LEFT", "RIGHT"):
+            recovered += 1
+        return recovered

@@ -1,9 +1,10 @@
 """Contract every provider plugin must satisfy.
 
 Run a registered provider through `authenticate / fetch_items / normalize /
-download_assets / checkpoint_sync` and assert item shape. Network-bound
+download_assets` and assert item shape. Network-bound
 providers are skipped if creds are absent.
 """
+
 from __future__ import annotations
 
 import os
@@ -13,14 +14,16 @@ import pytest
 from socialvault.core.models import Checkpoint, ContentType, ProviderItem
 from socialvault.core.registry import list_providers
 
-
 _PROVIDER_ENV: dict[str, list[str]] = {
     "demo": [],
     "twitter": ["TWITTER_BEARER_TOKEN"],
     "github_stars": ["GITHUB_TOKEN"],
     "reddit_saved": ["REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET", "REDDIT_REFRESH_TOKEN"],
-    "youtube": ["YOUTUBE_API_KEY"],
-    "pocket": ["POCKET_CONSUMER_KEY", "POCKET_ACCESS_TOKEN"],
+    "youtube": [
+        "YOUTUBE_CLIENT_ID",
+        "YOUTUBE_CLIENT_SECRET",
+        "YOUTUBE_REFRESH_TOKEN",
+    ],
 }
 
 
@@ -56,4 +59,3 @@ async def test_provider_emits_valid_items(name):
     if name == "demo":
         # demo has 5 items.
         assert seen == 5
-    await plugin.checkpoint_sync(last_id="x")

@@ -9,7 +9,7 @@ COPY src ./src
 
 RUN pip install --upgrade pip build && \
     python -m build --wheel --outdir /tmp/dist && \
-    pip install /tmp/dist/*.whl "socialvault[redis,s3,github]"
+    pip install /tmp/dist/*.whl redis boto3
 
 # --- runtime ---------------------------------------------------------------
 FROM python:3.11-slim AS runtime
@@ -21,7 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Workers and MCP server MUST not run as root in production.
-RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin app
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin app && \
+    mkdir -p /vault && chown app:app /vault
 USER app
 WORKDIR /home/app
 

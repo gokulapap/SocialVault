@@ -1,16 +1,17 @@
 """Local-filesystem storage backend.
 
-The `immutable=True` write uses `O_EXCL | O_CREAT | O_WRONLY` so that two
-parallel ingest workers cannot trample each other, and so a corrupt
-re-attempt cannot silently overwrite the source-of-truth payload.
+An `immutable=True` write is completed and fsynced in a temporary file, then
+atomically hard-linked into place. The link fails if the target already exists,
+so a retry cannot overwrite the source-of-truth payload.
 """
+
 from __future__ import annotations
 
 import errno
 import os
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
-from urllib.parse import quote
 
 from ..core.exceptions import RawImmutabilityViolation, StorageError
 from .base import StorageBackend
@@ -24,35 +25,55 @@ class LocalStorage(StorageBackend):
     # --- internal -----------------------------------------------------------
 
     def _abs(self, path: str) -> Path:
-        if path.startswith("/") or ".." in path.split("/"):
+        if not path or path.startswith("/") or ".." in path.split("/"):
             raise StorageError(f"unsafe path: {path!r}")
         return self.root / path
+
+    @staticmethod
+    def _is_raw_path(path: str) -> bool:
+        return "raw" in path.split("/")
+
+    @staticmethod
+    def _write_fd(fd: int, data: bytes) -> None:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
 
     # --- StorageBackend -----------------------------------------------------
 
     def put(self, path: str, data: bytes, *, immutable: bool = False) -> None:
         target = self._abs(path)
         target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+        )
+        tmp = Path(tmp_name)
         if immutable:
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             try:
-                fd = os.open(target, flags, 0o644)
+                self._write_fd(fd, data)
+                os.chmod(tmp, 0o444)
+                os.link(tmp, target)
+            except FileExistsError:
+                raise RawImmutabilityViolation(f"cannot overwrite immutable path: {path}") from None
             except OSError as e:
                 if e.errno == errno.EEXIST:
                     raise RawImmutabilityViolation(
                         f"cannot overwrite immutable path: {path}"
                     ) from None
                 raise StorageError(str(e)) from e
-            try:
-                os.write(fd, data)
             finally:
-                os.close(fd)
-            # readonly bit on top of O_EXCL — belt + suspenders
-            os.chmod(target, 0o444)
+                tmp.unlink(missing_ok=True)
         else:
-            tmp = target.with_suffix(target.suffix + ".tmp")
-            tmp.write_bytes(data)
-            os.replace(tmp, target)
+            try:
+                self._write_fd(fd, data)
+                os.replace(tmp, target)
+            except OSError as e:
+                raise StorageError(str(e)) from e
+            finally:
+                tmp.unlink(missing_ok=True)
 
     def get(self, path: str) -> bytes:
         try:
@@ -65,12 +86,8 @@ class LocalStorage(StorageBackend):
 
     def delete(self, path: str) -> None:
         p = self._abs(path)
-        # If the file is read-only (immutable RAW), we still refuse — only
-        # the processed layer should call delete.
-        if p.exists() and not os.access(p, os.W_OK):
-            raise RawImmutabilityViolation(
-                f"refusing to delete read-only path: {path}"
-            )
+        if self._is_raw_path(path):
+            raise RawImmutabilityViolation(f"refusing to delete immutable RAW path: {path}")
         try:
             p.unlink()
         except FileNotFoundError:
@@ -88,4 +105,4 @@ class LocalStorage(StorageBackend):
         # Local backend has no real "signing" — return a file:// URL. The API
         # layer only ever calls this in dev. In prod use S3.
         del expires_seconds
-        return "file://" + quote(str(self._abs(path)))
+        return self._abs(path).as_uri()

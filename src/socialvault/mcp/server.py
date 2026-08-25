@@ -25,10 +25,10 @@ Resources
 
 Transport
 ---------
-By default the server runs over **stdio**, which is what most MCP
-desktop clients expect. To run as a long-lived service, a future change
-can add SSE; the request handlers do not depend on the transport.
+The supported transport is **stdio**, which is what local MCP desktop clients
+expect. Remote HTTP transport and authentication are not implemented.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -41,14 +41,13 @@ from mcp.server.stdio import stdio_server
 
 from ..config import get_settings
 from ..core.exceptions import PluginNotFound
-from ..core.models import ContentType
+from ..core.models import ContentType, IndexEntry, RawRef
 from ..core.registry import list_providers, load_provider
 from ..logging import get_logger
 from ..orchestration.memory_queue import MemoryQueue
-from ..orchestration.workers import IngestionWorker, drain_until_idle, INGEST_QUEUE
-from ..raw.index import RawIndex
+from ..orchestration.workers import INGEST_QUEUE, IngestionWorker, drain_until_idle
+from ..raw.index import RawIndex, VaultStats
 from ..raw.reader import RawReader
-from ..raw.writer import RawWriter
 from ..storage.factory import get_storage
 
 log = get_logger(__name__)
@@ -141,7 +140,7 @@ def build_server() -> Server:
     """
     server: Server = Server("socialvault")
 
-    @server.list_tools()
+    @server.list_tools()  # type: ignore[no-untyped-call,untyped-decorator]
     async def _list_tools() -> list[types.Tool]:
         return [
             types.Tool(
@@ -208,25 +207,25 @@ def build_server() -> Server:
             ),
         ]
 
-    @server.call_tool()
+    @server.call_tool()  # type: ignore[untyped-decorator]
     async def _call_tool(name: str, arguments: dict[str, Any]) -> list[types.ContentBlock]:
         try:
             result = await _dispatch(name, arguments or {})
         except PluginNotFound as e:
             return [types.TextContent(type="text", text=f"error: {e}")]
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             log.exception("mcp.tool_failed", tool=name)
             return [types.TextContent(type="text", text=f"error: {type(e).__name__}: {e}")]
         return [types.TextContent(type="text", text=json.dumps(result, indent=2, default=str))]
 
-    @server.list_resources()
+    @server.list_resources()  # type: ignore[no-untyped-call,untyped-decorator]
     async def _list_resources() -> list[types.Resource]:
         # We don't enumerate per-item resources here — that could be tens
         # of thousands and clients fetch them on demand. The directory
         # template is enough for discovery.
         return []
 
-    @server.list_resource_templates()
+    @server.list_resource_templates()  # type: ignore[no-untyped-call,untyped-decorator]
     async def _list_resource_templates() -> list[types.ResourceTemplate]:
         return [
             types.ResourceTemplate(
@@ -243,8 +242,8 @@ def build_server() -> Server:
             ),
         ]
 
-    @server.read_resource()
-    async def _read_resource(uri) -> str:
+    @server.read_resource()  # type: ignore[no-untyped-call,untyped-decorator]
+    async def _read_resource(uri: Any) -> str:
         s = str(uri)
         if not s.startswith("socialvault://"):
             raise ValueError(f"unsupported uri: {s}")
@@ -288,7 +287,7 @@ async def _dispatch(name: str, args: dict[str, Any]) -> Any:
     raise ValueError(f"unknown tool: {name}")
 
 
-def _list_providers() -> dict:
+def _list_providers() -> dict[str, Any]:
     return {
         "providers": [
             {"name": n, "class": f"{c.__module__}.{c.__name__}"}
@@ -303,7 +302,7 @@ def _list_items(
     content_type: str | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> dict:
+) -> dict[str, Any]:
     ct = ContentType(content_type) if content_type else None
     entries = RawIndex(get_storage()).list(
         user, provider=provider, content_type=ct, limit=limit, offset=offset
@@ -316,7 +315,7 @@ def _list_items(
     }
 
 
-def _search_items(user: str, query: str, limit: int = 20) -> dict:
+def _search_items(user: str, query: str, limit: int = 20) -> dict[str, Any]:
     entries = RawIndex(get_storage()).search(user, query, limit=limit)
     return {
         "query": query,
@@ -325,7 +324,7 @@ def _search_items(user: str, query: str, limit: int = 20) -> dict:
     }
 
 
-async def _get_item(user: str, item_id: str, include_payload: bool = True) -> dict:
+async def _get_item(user: str, item_id: str, include_payload: bool = True) -> dict[str, Any]:
     storage = get_storage()
     entry = RawIndex(storage).get(user, item_id)
     if entry is None:
@@ -335,16 +334,16 @@ async def _get_item(user: str, item_id: str, include_payload: bool = True) -> di
         reader = RawReader(storage)
         try:
             out["payload"] = reader.read_payload(_ref_from(entry))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out["payload_error"] = str(e)
         try:
             out["metadata"] = reader.read_metadata(_ref_from(entry)).model_dump(mode="json")
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out["metadata_error"] = str(e)
     return out
 
 
-def _get_asset_url(user: str, item_id: str, expires_seconds: int = 300) -> dict:
+def _get_asset_url(user: str, item_id: str, expires_seconds: int = 300) -> dict[str, Any]:
     storage = get_storage()
     entry = RawIndex(storage).get(user, item_id)
     if entry is None:
@@ -362,11 +361,11 @@ def _get_asset_url(user: str, item_id: str, expires_seconds: int = 300) -> dict:
     }
 
 
-def _vault_stats(user: str) -> dict:
+def _vault_stats(user: str) -> VaultStats:
     return RawIndex(get_storage()).stats(user)
 
 
-async def _ingest_now(user: str, provider: str) -> dict:
+async def _ingest_now(user: str, provider: str) -> dict[str, Any]:
     # Make sure the provider is loadable up-front so the error is surfaced
     # cleanly to the MCP client, not buried in a worker exception.
     load_provider(provider)
@@ -374,9 +373,11 @@ async def _ingest_now(user: str, provider: str) -> dict:
     queue = MemoryQueue()
     worker = IngestionWorker(queue, storage)
     await worker.kick(provider, user)
-    await asyncio.wait_for(
-        drain_until_idle([worker], queue, qs=[INGEST_QUEUE]), timeout=120.0
-    )
+    timeout = get_settings().ingest_timeout_seconds
+    await asyncio.wait_for(drain_until_idle([worker], queue, qs=[INGEST_QUEUE]), timeout=timeout)
+    if worker.failures:
+        _, error = worker.failures[-1]
+        raise RuntimeError(f"ingestion failed: {error}")
     return {"ok": True, "user": user, "provider": provider, "stats": _vault_stats(user)}
 
 
@@ -385,9 +386,7 @@ async def _ingest_now(user: str, provider: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _ref_from(entry):
-    from ..core.models import RawRef
-
+def _ref_from(entry: IndexEntry) -> RawRef:
     return RawRef(
         user_id=entry.user_id,
         provider=entry.provider,
@@ -417,9 +416,7 @@ async def run_stdio() -> None:
     )
     server = build_server()
     async with stdio_server() as (reader, writer):
-        await server.run(
-            reader, writer, server.create_initialization_options()
-        )
+        await server.run(reader, writer, server.create_initialization_options())
 
 
 def main() -> None:

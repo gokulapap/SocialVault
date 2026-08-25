@@ -2,19 +2,19 @@
 
 It is *not* durable; do not use this in production. The interface is the
 same as RedisQueue so the rest of the system is agnostic."""
+
 from __future__ import annotations
 
 import asyncio
 import uuid
 from collections import defaultdict, deque
-from typing import Deque
 
 from .queue import Job, Queue
 
 
 class MemoryQueue(Queue):
     def __init__(self) -> None:
-        self._qs: dict[str, Deque[Job]] = defaultdict(deque)
+        self._qs: dict[str, deque[Job]] = defaultdict(deque)
         self._inflight: dict[tuple[str, str], Job] = {}
         self._cv = asyncio.Condition()
 
@@ -32,7 +32,7 @@ class MemoryQueue(Queue):
                 await asyncio.wait_for(
                     self._cv.wait_for(lambda: len(self._qs[q]) > 0), timeout=timeout_s
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return None
             job = self._qs[q].popleft()
             job.delivery_count += 1

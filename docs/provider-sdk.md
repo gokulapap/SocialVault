@@ -5,7 +5,7 @@ and writes them as `ProviderItem`s. It does **not** parse, summarize,
 embed, or categorize — none of that happens in this version of
 SocialVault. The provider's only job is centralized capture.
 
-## The 5-method contract
+## The 4-method contract
 
 ```python
 from socialvault.providers import ProviderPlugin
@@ -25,9 +25,14 @@ class HackerNewsProvider(ProviderPlugin):
         return AuthContext(provider=self.name)
 
     async def fetch_items(self, since: Checkpoint):
-        async for story in self._paginate(since.cursor):
+        # Fetch newest-first. The cursor is the newest external id committed
+        # by the previous successful cycle; it is not an API page token.
+        async for story in self._paginate_from_newest():
+            external_id = str(story["id"])
+            if since.cursor == external_id:
+                return
             yield ProviderItem(
-                external_id=str(story["id"]),
+                external_id=external_id,
                 provider=self.name,
                 user_id=self.user_id,
                 content_type=ContentType.LINK,
@@ -44,9 +49,6 @@ class HackerNewsProvider(ProviderPlugin):
         # Optional. Hydrate `item.asset.bytes_` if there is a binary blob.
         return item
 
-    async def checkpoint_sync(self, last_id: str) -> None:
-        # CheckpointStore handles persistence — usually no-op here.
-        return None
 ```
 
 ## Registration
@@ -72,7 +74,8 @@ Two ways to register:
 2. **Never** parse or summarize content inside the provider. Hand the
    bytes to RAW and let downstream consumers (the MCP client's LLM)
    reason over them.
-3. **Always** populate `external_id` — it's how dedupe works.
+3. **Always** populate `external_id` and emit newest-first — the worker uses
+   it as the successful-cycle checkpoint. RAW dedupe itself uses payload hash.
 4. **Always** raise `ProviderError` on transport / auth issues; do not
    let `httpx.HTTPError` leak, and do not retry inside the provider —
    that is the worker's responsibility.

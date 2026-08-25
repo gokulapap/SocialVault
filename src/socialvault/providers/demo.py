@@ -3,10 +3,11 @@ be exercised end-to-end with no credentials.
 
 Useful for: smoke-testing ingestion, demoing the MCP server in any
 MCP client, integration tests."""
+
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 
 from ..core.models import (
     Asset,
@@ -34,7 +35,7 @@ class DemoProvider(SimpleProviderPlugin):
         return AuthContext(provider=self.name)
 
     async def fetch_items(self, since: Checkpoint) -> AsyncIterator[ProviderItem]:
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         items: list[ProviderItem] = [
             ProviderItem(
                 external_id="demo-link-1",
@@ -120,8 +121,6 @@ class DemoProvider(SimpleProviderPlugin):
             ),
         ]
         for it in items:
+            if since.cursor and it.external_id == since.cursor:
+                return
             yield it
-        _ = since  # demo has no real cursor
-
-    async def checkpoint_sync(self, last_id: str) -> None:  # noqa: D401
-        return None

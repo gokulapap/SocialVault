@@ -1,13 +1,14 @@
 """Exponential backoff with jitter, capped at `max_attempts`.
 
-Used by both ingestion and processing workers. We deliberately don't share
-a `tenacity` decorator across the codebase — each layer's retry policy is
-tunable independently from a single config block here."""
+Used by the ingestion worker. The helper is explicit so retry behavior stays
+easy to test and tune."""
+
 from __future__ import annotations
 
 import asyncio
 import random
-from typing import Awaitable, Callable, TypeVar
+from collections.abc import Awaitable, Callable
+from typing import TypeVar
 
 T = TypeVar("T")
 

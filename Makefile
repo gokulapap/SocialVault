@@ -1,19 +1,27 @@
-.PHONY: install test lint type fmt docker compose up down e2e mcp clean
+.PHONY: install test lint type fmt check docker up down e2e mcp clean
+
+PYTHON ?= python3.11
+VENV := .venv
+VENV_PYTHON := $(VENV)/bin/python
+VENV_PIP := $(VENV)/bin/pip
 
 install:
-	pip install -e ".[dev,redis,s3,github]"
+	$(PYTHON) -m venv $(VENV)
+	$(VENV_PIP) install -e ".[dev,redis,s3]"
 
 test:
-	SOCIALVAULT_OFFLINE=1 pytest -q
+	$(VENV_PYTHON) -m pytest -q
 
 lint:
-	ruff check src tests
+	$(VENV)/bin/ruff check src tests
 
 fmt:
-	ruff format src tests
+	$(VENV)/bin/ruff format src tests
 
 type:
-	mypy src/socialvault
+	$(VENV)/bin/mypy src/socialvault
+
+check: lint type test
 
 docker:
 	docker build -t socialvault:dev .
@@ -22,14 +30,14 @@ up:
 	docker compose up --build -d
 
 down:
-	docker compose down -v
+	docker compose down
 
 e2e:
-	socialvault ingest --provider demo --user gokul
+	$(VENV)/bin/socialvault ingest --provider demo --user demo
 
 mcp:
-	socialvault-mcp
+	$(VENV)/bin/socialvault-mcp
 
 clean:
-	rm -rf .pytest_cache .ruff_cache .mypy_cache .vault dist build
+	rm -rf .pytest_cache .ruff_cache .mypy_cache dist build
 	find . -type d -name __pycache__ -exec rm -rf {} +

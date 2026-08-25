@@ -5,10 +5,12 @@ resources:
   - namespace.yaml
   - configmap.yaml
   - secrets.yaml
+  - redis-pvc.yaml
   - redis.yaml
   - ingestion-worker.yaml
-  - mcp-server.yaml
-  - hpa.yaml
   - networkpolicy.yaml
-commonLabels:
-  app.kubernetes.io/part-of: socialvault
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: socialvault
+    includeSelectors: true
+    includeTemplates: true

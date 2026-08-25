@@ -1,13 +1,13 @@
 """GitHub starred-repos provider.
 
-Each starred repo is emitted as a `link` item — the README URL is captured
-in the payload and the asset (raw README markdown) is downloaded eagerly so
-the LinkProcessor has something rich to consume offline.
+Each starred repo is emitted as a `link` item. The provider keeps the API
+payload intact and optionally stores the repository README as an asset.
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 
 import httpx
 
@@ -35,13 +35,6 @@ class GitHubStarsProvider(ProviderPlugin):
         return AuthContext(provider=self.name)
 
     def normalize_metadata(self, item: ProviderItem) -> ProviderItem:
-        # Trim noisy fields the GitHub API returns by default.
-        keep = {
-            "id", "full_name", "html_url", "description", "homepage",
-            "language", "topics", "stargazers_count", "default_branch",
-            "owner", "pushed_at", "created_at", "license",
-        }
-        item.payload = {k: v for k, v in item.payload.items() if k in keep}
         return item
 
     async def fetch_items(self, since: Checkpoint) -> AsyncIterator[ProviderItem]:
@@ -53,26 +46,39 @@ class GitHubStarsProvider(ProviderPlugin):
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }
-        page = int(since.cursor or "1")
+        page = 1
         async with httpx.AsyncClient(timeout=30.0, headers=headers) as cx:
             while True:
-                resp = await cx.get(
-                    f"{self._BASE}/user/starred",
-                    params={"per_page": 100, "page": page},
-                )
+                try:
+                    resp = await cx.get(
+                        f"{self._BASE}/user/starred",
+                        params={
+                            "per_page": 100,
+                            "page": page,
+                            "sort": "created",
+                            "direction": "desc",
+                        },
+                    )
+                except httpx.HTTPError as e:
+                    raise ProviderError(f"github request failed: {e}") from e
                 if resp.status_code != 200:
                     raise ProviderError(f"github {resp.status_code}: {resp.text[:200]}")
                 items = resp.json()
                 if not items:
                     return
                 for repo in items:
+                    external_id = str(repo["id"])
+                    if since.cursor and external_id == since.cursor:
+                        return
                     yield ProviderItem(
-                        external_id=str(repo["id"]),
+                        external_id=external_id,
                         provider=self.name,
                         user_id=self.user_id,
                         content_type=ContentType.LINK,
                         payload=repo,
-                        fetched_at=_parse_iso(repo.get("pushed_at")) or datetime.now(tz=timezone.utc),
+                        fetched_at=_parse_iso(repo.get("pushed_at")) or datetime.now(tz=UTC),
+                        title=repo.get("full_name"),
+                        source_url=repo.get("html_url"),
                     )
                 page += 1
 
@@ -96,9 +102,6 @@ class GitHubStarsProvider(ProviderPlugin):
         except httpx.HTTPError:
             pass
         return item
-
-    async def checkpoint_sync(self, last_id: str) -> None:  # noqa: D401
-        return None
 
 
 def _parse_iso(s: str | None) -> datetime | None:

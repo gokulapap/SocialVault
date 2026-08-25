@@ -1,11 +1,27 @@
 """Structured logging setup. JSON in prod, console in dev."""
+
 from __future__ import annotations
 
 import logging
 import os
 import sys
+from io import TextIOBase
+from typing import Any, TextIO, cast
 
 import structlog
+
+
+class _StderrProxy(TextIOBase):
+    """Resolve stderr at write time so redirected/captured streams stay valid."""
+
+    def write(self, value: str) -> int:
+        return sys.stderr.write(value)
+
+    def flush(self) -> None:
+        sys.stderr.flush()
+
+
+_STDERR = _StderrProxy()
 
 
 def configure_logging(level: str = "INFO") -> None:
@@ -18,7 +34,7 @@ def configure_logging(level: str = "INFO") -> None:
         level=getattr(logging, level.upper(), logging.INFO),
     )
     is_tty = sys.stderr.isatty() and os.environ.get("LOG_FORMAT") != "json"
-    processors: list = [
+    processors: list[Any] = [
         structlog.contextvars.merge_contextvars,
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso"),
@@ -35,10 +51,10 @@ def configure_logging(level: str = "INFO") -> None:
         ),
         # Pin output to stderr. structlog's default PrintLoggerFactory
         # writes to stdout, which corrupts the MCP stdio JSONRPC stream.
-        logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
-        cache_logger_on_first_use=True,
+        logger_factory=structlog.PrintLoggerFactory(file=cast(TextIO, _STDERR)),
+        cache_logger_on_first_use=False,
     )
 
 
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:
-    return structlog.get_logger(name)
+    return cast(structlog.stdlib.BoundLogger, structlog.get_logger(name))

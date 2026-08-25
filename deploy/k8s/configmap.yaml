@@ -5,10 +5,12 @@ metadata:
   namespace: socialvault
 data:
   STORAGE_BACKEND: "s3"
-  S3_BUCKET: "socialvault-prod"
+  # Replace before applying this production template.
+  S3_BUCKET: "REPLACE_ME"
   S3_REGION: "us-east-1"
   QUEUE_BACKEND: "redis"
   REDIS_URL: "redis://socialvault-redis:6379/0"
   LOG_LEVEL: "INFO"
   LOG_FORMAT: "json"
   INGEST_MAX_ASSET_BYTES: "104857600"
+  WORKER_MAX_ATTEMPTS: "4"

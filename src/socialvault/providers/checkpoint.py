@@ -1,6 +1,7 @@
 """Per-(user, provider) checkpoint store. Lives in the index area of the
 storage backend so it benefits from the same durability/locking as the
 rest of the index."""
+
 from __future__ import annotations
 
 import json

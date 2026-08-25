@@ -9,12 +9,11 @@ immutable RAW layer, an MCP server reads that layer. Nothing else.
 Provider plugin  →  RAW layer (immutable)  →  MCP server (read-only)
 ```
 
-There is no path from the MCP server back into RAW. There is no path
-from a provider that produces anything other than a `ProviderItem`.
-These constraints are encoded in the type system (`RawWriter` is the
-only sink that accepts a `ProviderItem`; `RawReader` exposes only reads)
-and in the file system (RAW files are written `O_EXCL` + `chmod 444`,
-and the local backend refuses to delete read-only paths).
+MCP read tools have no update/delete path into RAW. The explicit `ingest_now`
+tool may start the same ingestion worker used by the CLI. Providers produce
+only `ProviderItem` values, `RawWriter` is the only RAW sink, and `RawReader`
+exposes only reads. Local writes atomically link a complete read-only file;
+S3 uses conditional creation. Both backends reject RAW deletion.
 
 ## Why pydantic models for the boundary
 
@@ -30,7 +29,7 @@ Pydantic gives us three things at the cost of one dependency:
 
 ```
 vault/{user}/raw/{provider}/{type}/YYYY/MM/DD/{raw_id}/
-    raw.json         — the original provider payload, byte-for-byte
+    raw.json         — the original provider payload, canonically serialized
     metadata.json    — RawRecord envelope (timestamps, hashes, asset info)
     <asset>          — the binary attachment when there is one
 
@@ -39,8 +38,9 @@ vault/{user}/index/checkpoints.json  — per-provider cursors
 vault/{user}/index/dlq.jsonl         — dead-letter queue
 ```
 
-Hash-keyed paths give us re-ingest-as-no-op for free. Bucket date in
-the path makes time-range scans O(prefix). The index is a small JSON
+Hash-keyed records plus the index give us re-ingest-as-no-op even when the
+same payload is fetched on a later day. Bucket date in the path makes
+time-range scans O(prefix). The index is a small JSON
 document — fine up to ~100K items per user; beyond that, swap the
 `RawIndex` implementation for SQLite/DuckDB without changing its
 public methods.
@@ -65,11 +65,11 @@ We deliberately *don't* ship a REST API in this version. Reasons:
   desktop tooling) speak MCP natively.
 * MCP is request-driven; we get list/get/search verbs without inventing
   our own URL grammar.
-* The MCP SDK handles auth, transport, and content-block streaming so we
-  don't have to.
+* The MCP SDK handles stdio transport and content-block framing. The process
+  inherits the local user's access; remote transport/auth are not implemented.
 
-If a non-AI consumer needs HTTP, the cleanest add-on is an SSE-mode MCP
-server (`mcp.server.sse`) behind an ingress.
+If a non-AI consumer needs HTTP, add a separately authenticated remote
+transport rather than exposing the local stdio process through a Service.
 
 ## Idempotency
 
@@ -79,13 +79,14 @@ and rescheduled at any time without producing duplicates because:
 * `RawWriter.write` returns `created=False` on hash collision.
 * The RawIndex `item_id = hash(user, provider, content_type, raw_id)`
   is deterministic, so re-ingest only updates the same row.
-* Provider checkpoints are persisted in `index/checkpoints.json` after
-  the cycle's last successful write.
+* Provider checkpoints store the newest external id only after the complete
+  cycle succeeds. Partial cycles retry from the prior checkpoint.
 
 ## Failure modes & DLQ
 
 If a job's `max_attempts` is exhausted, the worker writes the job + the
-last error into `vault/{user}/index/dlq.jsonl` and acks. Inspect with
+last error into `vault/{user}/index/dlq.jsonl` and removes it from inflight.
+Inspect with
 `socialvault dlq --user X --tail 50`.
 
 ## Logging

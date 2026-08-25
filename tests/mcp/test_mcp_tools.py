@@ -5,6 +5,7 @@ assert their behaviour quickly. The MCP server in `mcp/server.py` is built
 on top of these same functions, so what we test here is exactly what an
 MCP client would see.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -29,7 +30,7 @@ def test_list_providers_returns_all_registered():
     names = {p["name"] for p in out["providers"]}
     assert "demo" in names
     # The other reference plugins should be discoverable via entry points.
-    assert {"twitter", "github_stars", "reddit_saved", "youtube", "pocket"} <= names
+    assert {"twitter", "github_stars", "reddit_saved", "youtube"} <= names
 
 
 def test_list_items_paginates_and_filters():
